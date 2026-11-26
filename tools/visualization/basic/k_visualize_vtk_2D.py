@@ -365,7 +365,7 @@ def _add_surface_line(ax):
 def _imshow_kwargs(idx):
     kw = dict(extent=extent_map, interpolation='nearest', aspect='auto', cmap=colors[idx])
     if idx == 0:
-        kw.update(vmin=1, vmax=4.0)
+        kw.update(vmin=1, vmax=6.0)
     elif idx == 2:
         kw.update(vmin=0, vmax=0.005)
     return kw
