@@ -5,16 +5,19 @@ figure_style.py
 全ての図に共通するフォントサイズの規則（マスタールール）。
 図を描くスクリプトは、最初に apply() を呼ぶ。個々の図で fontsize を直接指定しないこと。
 
-  タイトル、軸ラベル、カラーバーのラベル : 16
-  目盛り、凡例、図中の文字              : 12
+  タイトル、軸ラベル、カラーバーのラベル : 18
+  目盛り、凡例、図中の文字              : 14
 
 文字が大きいので、タイトルと凡例には最低限の情報（線の意味や名称）だけを書く。
+
+色は、本文やキャプションで呼びやすい名前の色（white、light brown、dark gray、
+blue、red など）あるいは matplotlib の既定色を使う。
 """
-FS_TITLE = 16
-FS_LABEL = 16
-FS_TICK = 12
-FS_LEGEND = 12
-FS_TEXT = 12
+FS_TITLE = 18
+FS_LABEL = 18
+FS_TICK = 14
+FS_LEGEND = 14
+FS_TEXT = 14
 
 
 def apply() -> None:
