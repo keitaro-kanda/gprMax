@@ -334,7 +334,7 @@ def output(name, panels, sharex):
         save(fig, f"{name}_{pname}")
 
 
-output_dir = "/Volumes/gprMax_water_ice/test_programs_output/water_ice_summary"
+output_dir = "/Volumes/gprMax_water_ice/test_programs_output/water_ice_obs_summary"
 os.makedirs(output_dir, exist_ok=True)
 output("instrument_summary", [("resolution", draw_resolution), ("depth", draw_depth)], sharex=True)
 output("results_summary", [("concentration", draw_concentration), ("form_site", draw_form_site)], sharex=False)
