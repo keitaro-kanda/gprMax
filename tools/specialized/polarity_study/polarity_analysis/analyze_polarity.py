@@ -14,7 +14,9 @@ analyze_polarity.py  --  段階 1: 極性判定
   analysis_settings.json  判定の設定、delta_t、送信波形の切り出し範囲など（原稿に書く値の控え）
   traces.npz              背景を除いた全ケースの波形 x(t) と送信波形 s(t)
   figs/transmitted_waveform.png   送信波形、切り出し範囲、自己相関と t' の範囲
-  ascan/<パターン>/<case_id>.png  ケースごとの A-scan と判定の図
+  ascan/...                       ケースごとの A-scan と判定の図（パスは ascan_path() を参照）
+      rock、void : ascan/rock/depth02m/H1.250m/rock_depth02m_H1.250m_W0.400m.png
+      slab       : ascan/slab/rock/slab_rock_depth02m_H0.500m.png
 
 まとめの図は plot_polarity_maps.py（段階 2）で描く。
 
@@ -34,6 +36,7 @@ import datetime as _dt
 import hashlib
 import json
 import math
+import re
 import sys
 import time
 from pathlib import Path
@@ -46,7 +49,7 @@ sys.path.insert(0, str(HERE))
 
 import polarity_core as pc   # noqa: E402
 
-SCRIPT_VERSION = "1.0.0"
+SCRIPT_VERSION = "1.1.0"
 
 # =============================================================================
 # [EDIT HERE] 解析の設定（原稿 2.5 節）
@@ -113,6 +116,29 @@ def load_json(path: Path) -> Dict:
 def pattern_of(d: Dict) -> str:
     """rock/depth02m、void/depth04m、slab/rock など（フォルダの上 2 階層）"""
     return "/".join(d["files"]["dir"].split("/")[:2])
+
+
+def mm_to_m_in_name(case_id: str) -> str:
+    """case_id の H1250mm、W0400mm を H1.250m、W0.400m に書き換える（図のファイル名用）"""
+    return re.sub(r"([HW])(\d+)mm", lambda m: f"{m[1]}{int(m[2]) / 1000:.3f}m", case_id)
+
+
+def ascan_path(out_dir: Path, d: Dict) -> Path:
+    """A-scan 図の保存先。rock と void は 深さ / 高さ のフォルダの下に、幅の違うケースを並べる"""
+    name = mm_to_m_in_name(d["case_id"]) + ".png"
+    base = out_dir / "ascan" / pattern_of(d)
+    if d["group"] == "slab":
+        return base / name
+    return base / f"H{float(d['target']['height_m']):.3f}m" / name
+
+
+def ascan_title(d: Dict) -> str:
+    """A-scan: d 2 m, h 1.25 m, w 0.4 m（平行平板は幅が無限なので w を省く）"""
+    t = d["target"]
+    s = f"A-scan: d {float(t['depth_top_m']):g} m, h {float(t['height_m']):g} m"
+    if t.get("width_m") is not None:
+        s += f", w {float(t['width_m']):g} m"
+    return s
 
 
 # -----------------------------------------------------------------------------
@@ -185,7 +211,7 @@ def plot_ascan(path: Path, d: Dict, t: np.ndarray, x: np.ndarray, tpl: pc.Templa
     ax.set_ylim(-1.2 * ymax, 1.25 * ymax)
     ax.set_xlabel("Time (ns)")
     ax.set_ylabel("Amplitude (V/m)")
-    ax.set_title(d["case_id"])
+    ax.set_title(ascan_title(d))
 
     tt = tpl.t_rel
     for q, face in enumerate(FACES):
@@ -379,7 +405,7 @@ def main(argv=None) -> int:
                 amplitude_ls=res.amplitude_ls, window_peak_abs=res.window_peak_abs, window_rms=res.window_rms,
             ))
         if not a.no_ascan:
-            plot_ascan(out_dir / "ascan" / pattern_of(d) / f"{cid}.png", d, tr.t, x, tpl, faces,
+            plot_ascan(ascan_path(out_dir, d), d, tr.t, x, tpl, faces,
                        T_W_S, LAG_MAX_S)
 
         el = time.time() - t_start

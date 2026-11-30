@@ -52,7 +52,9 @@ ncc_v01/
 ├── analysis_settings.json     設定、δt、送信波形の切り出し範囲、自己相関のゼロ点（原稿に書く値の控え）
 ├── traces.npz                 背景を除いた全波形 x(t)（case_ids, x, dt）と送信波形
 ├── figs/transmitted_waveform.png   送信波形と切り出し範囲、自己相関と t′ の範囲
-├── ascan/rock/depth02m/<case_id>.png など   ケースごとの A-scan と判定（原稿の図 4 の元）
+├── ascan/                     ケースごとの A-scan と判定（原稿の図 4 の元）
+│   ├── rock/depth02m/H1.250m/rock_depth02m_H1.250m_W0.400m.png など   深さ > 高さ > 幅の違うケース
+│   └── slab/rock/slab_rock_depth02m_H0.500m.png など
 └── maps_rho0.50/              段階 2 の図（閾値ごとのフォルダ）
     ├── type_maps/type_map_rock_depth02m.png/.pdf など    まとめ図（横軸 幅、縦軸 高さ、色 Type、破線 w = 2r_F）
     ├── score_maps/score_map_rock_depth02m.png/.pdf など  補助図 (a)：ρ × 期待される符号（+1 期待どおり、−1 逆）
@@ -77,6 +79,12 @@ ncc_v01/
 | `amplitude_ls`, `window_peak_abs` | 送信波形の倍率（最小二乗）と窓内の最大振幅 |
 
 段階 2 は `type_reason` が `overlap` のものを Type 3 のまま残し、それ以外は `--rho-min` で分類し直す。
+
+### A-scan 図
+
+* 上段のタイトルは `A-scan: d 2 m, h 1.25 m, w 0.4 m`（表 2 の公称値。平行平板は w を省く）。
+* 高さのフォルダ名とファイル名の寸法はメートル単位、小数 3 桁（`H0.125m`、`W0.400m`）。
+  csv と traces.npz の `case_id` は元のまま（`rock_depth02m_H1250mm_W0400mm`）。
 
 ## 計算モデルの図（plot_model_geometry.py）
 
@@ -112,7 +120,7 @@ python plot_model_geometry.py /Volumes/.../polarity_v01 --cases rock_depth02m_H1
 
 | 対象 | 大きさ |
 |---|---|
-| タイトル、軸ラベル、カラーバーのラベル | 16 |
-| 目盛り、凡例、図中の文字 | 12 |
+| タイトル、軸ラベル、カラーバーのラベル | 18 |
+| 目盛り、凡例、図中の文字 | 14 |
 
 文字が大きいので、タイトルと凡例には最低限の情報（線の意味や名称）だけを書く。
