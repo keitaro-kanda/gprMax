@@ -76,7 +76,7 @@ class Template:
     distance_m: float        # 送受信点の距離
     delta_t_s: float         # 主ピークの遅れ delta_t
     level: float             # 切り出しの振幅の割合
-    polarity: str            # 主ピークと前後のピークの符号から読んだ極性（例 NPN）
+    polarity: str            # 主ピークと前後のピークの符号から読んだ極性（例 N-P-N）
     side_peaks: Dict         # 主ピークの前後の極値（相対振幅と時刻）
 
     @property
