@@ -14,6 +14,7 @@ analyze_polarity.py  --  段階 1: 極性判定
   analysis_settings.json  判定の設定、delta_t、送信波形の切り出し範囲など（原稿に書く値の控え）
   traces.npz              背景を除いた全ケースの波形 x(t) と送信波形 s(t)
   figs/transmitted_waveform.png   送信波形、切り出し範囲、自己相関と t' の範囲
+  figs/transmitted_spectrum.png   送信波形（V/m）と振幅スペクトル（dB）、ピーク周波数と半値の帯域
   ascan/...                       ケースごとの A-scan と判定の図（パスは ascan_path() を参照）
       rock、void : ascan/rock/depth02m/H1.250m/rock_depth02m_H1.250m_W0.400m.png
       slab       : ascan/slab/rock/slab_rock_depth02m_H0.500m.png
@@ -49,7 +50,7 @@ sys.path.insert(0, str(HERE))
 
 import polarity_core as pc   # noqa: E402
 
-SCRIPT_VERSION = "1.1.0"
+SCRIPT_VERSION = "1.3.0"
 
 # =============================================================================
 # [EDIT HERE] 解析の設定（原稿 2.5 節）
@@ -65,6 +66,9 @@ ARRIVAL_DIMENSIONS = "nominal"   # 到達時刻に使う寸法: "nominal"（表 
 
 ASCAN_TAIL_S = 8e-9       # A-scan 図: 底面の到達時刻の後に描く長さ
 ZOOM_HALF_S = 2.5e-9      # A-scan 図: 拡大図の半幅
+SPEC_FMAX_HZ = 1.5e9      # スペクトル図: 横軸の上限
+SPEC_DB_MIN = -40.0       # スペクトル図: 縦軸の下限
+SPEC_NFFT_MIN = 2 ** 17   # スペクトル: ゼロ詰め後の点数の下限（曲線を滑らかにするだけ）
 # =============================================================================
 
 FACES = ("top", "bottom")
@@ -132,6 +136,11 @@ def ascan_path(out_dir: Path, d: Dict) -> Path:
     return base / f"H{float(d['target']['height_m']):.3f}m" / name
 
 
+def pol_label(p) -> str:
+    """表示用の極性: NPN -> N-P-N（csv と JSON は NPN のまま）"""
+    return "-".join(str(p)) if p else "-"
+
+
 def ascan_title(d: Dict) -> str:
     """A-scan: d 2 m, h 1.25 m, w 0.4 m（平行平板は幅が無限なので w を省く）"""
     t = d["target"]
@@ -190,6 +199,65 @@ def plot_template(tpl: pc.Template, ref: pc.Trace, lag_max_s: float, out: Path) 
     plt.close(fig)
 
 
+def transmitted_spectrum(ref: pc.Trace) -> Dict:
+    """自由空間の波形（計算時間全体）の振幅スペクトル。ピーク周波数と半値（振幅 0.5 倍 = -6.02 dB）の帯域"""
+    nfft = max(SPEC_NFFT_MIN, 1 << int(np.ceil(np.log2(ref.ez.size))))
+    amp = np.abs(np.fft.rfft(ref.ez, n=nfft))
+    f = np.fft.rfftfreq(nfft, d=ref.dt)
+    amp = amp / amp.max()
+    k = int(np.argmax(amp))
+    lo = k
+    while lo > 0 and amp[lo - 1] >= 0.5:
+        lo -= 1
+    hi = k
+    while hi < amp.size - 1 and amp[hi + 1] >= 0.5:
+        hi += 1
+
+    def edge(i_in, i_out):          # 振幅 0.5 を横切る周波数（線形補間）
+        a0, a1 = amp[i_in], amp[i_out]
+        return float(f[i_in] + (0.5 - a0) / (a1 - a0) * (f[i_out] - f[i_in]))
+    f_lo = edge(lo, lo - 1) if lo > 0 else float(f[0])
+    f_hi = edge(hi, hi + 1) if hi < amp.size - 1 else float(f[-1])
+    return dict(f=f, amp=amp, peak_hz=float(f[k]), half_lo_hz=f_lo, half_hi_hz=f_hi, nfft=nfft)
+
+
+def plot_transmitted_spectrum(tpl: pc.Template, ref: pc.Trace, sp: Dict, out: Path) -> None:
+    """左: 送信波形（自由空間、V/m）、s(t)、主ピーク、delta t。右: 振幅スペクトル（最大値を 0 dB）と半値の帯域。
+    パネルのタイトルは付けない"""
+    plt = _mpl()
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(13, 5))
+    t0 = tpl.peak_time_s * 1e9
+    a1.plot(ref.t * 1e9, ref.ez, color="0.6", lw=1.2, label="Free space")
+    k0 = int(round(tpl.peak_time_s / tpl.dt)) - tpl.peak_index
+    ts = (np.arange(tpl.s.size) + k0) * tpl.dt * 1e9
+    a1.plot(ts, tpl.s * abs(tpl.peak_amplitude), color="k", lw=1.8, label="s(t)")
+    a1.axvline(t0, color="r", ls="--", lw=1.0, label="Main peak")
+    a1.text(0.02, 0.04, f"$\\delta t$ = {tpl.delta_t_s*1e9:.2f} ns", transform=a1.transAxes)
+    a1.set_xlim(t0 - 4, t0 + 6)
+    a1.set_xlabel("Time (ns)")
+    a1.set_ylabel("Amplitude (V/m)")
+    a1.legend(loc="upper right", frameon=False)
+
+    m = sp["f"] <= SPEC_FMAX_HZ
+    db = 20 * np.log10(np.maximum(sp["amp"][m], 1e-12))
+    a2.plot(sp["f"][m] * 1e-6, db, color="k", lw=1.5)
+    # 半値の帯域: -6.02 dB の高さに横線（縦線にすると注記と重なることがあるため）
+    a2.plot([sp["half_lo_hz"] * 1e-6, sp["half_hi_hz"] * 1e-6], [-6.02, -6.02], color="r", lw=1.5,
+            marker="|", ms=14, mew=1.5, label="Half amplitude")
+    a2.text(0.5, 0.04, f"Peak: {sp['peak_hz']*1e-6:.0f} MHz\n"
+            f"Half: {sp['half_lo_hz']*1e-6:.0f}–{sp['half_hi_hz']*1e-6:.0f} MHz",
+            transform=a2.transAxes, ha="center", va="bottom")
+    a2.set_xlim(0, SPEC_FMAX_HZ * 1e-6)
+    a2.set_ylim(SPEC_DB_MIN, 3)
+    a2.set_xlabel("Frequency (MHz)")
+    a2.set_ylabel("Amplitude (dB)")
+    a2.legend(loc="upper right", frameon=False)
+    fig.tight_layout()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=150)
+    plt.close(fig)
+
+
 def plot_ascan(path: Path, d: Dict, t: np.ndarray, x: np.ndarray, tpl: pc.Template,
                faces: Dict[str, Dict], t_w_s: float, lag_max_s: float) -> None:
     """上段: 背景を除いた A-scan 全体。下段: 上面と底面の時間窓の拡大と判定"""
@@ -213,9 +281,20 @@ def plot_ascan(path: Path, d: Dict, t: np.ndarray, x: np.ndarray, tpl: pc.Templa
     ax.set_ylabel("Amplitude (V/m)")
     ax.set_title(ascan_title(d))
 
+    # 拡大パネルの縦軸は上面と底面で共通（両方の拡大範囲の |x| の最大値で決める）
+    zoom_max = 0.0
+    for face in FACES:
+        tau = faces[face]["res"].tau_s
+        mm = (t >= tau - ZOOM_HALF_S) & (t <= tau + ZOOM_HALF_S)
+        if mm.any():
+            zoom_max = max(zoom_max, float(np.max(np.abs(x[mm]))))
+    zoom_max = zoom_max if zoom_max > 0 else 1.0
+
     tt = tpl.t_rel
+    a0 = None
     for q, face in enumerate(FACES):
-        a = fig.add_subplot(gs[1, q])
+        a = fig.add_subplot(gs[1, q], sharey=a0)
+        a0 = a0 or a
         f = faces[face]
         r = f["res"]
         lo, hi = r.tau_s - ZOOM_HALF_S, r.tau_s + ZOOM_HALF_S
@@ -228,17 +307,18 @@ def plot_ascan(path: Path, d: Dict, t: np.ndarray, x: np.ndarray, tpl: pc.Templa
             tp = r.tau_s + r.lag_best_s
             a.plot((tt + tp) * 1e9, r.amplitude_ls * tpl.s, color="r", lw=1.3, alpha=0.9,
                    label="s(t - t')")
-        loc_max = np.max(np.abs(x[mm])) if mm.any() else 1.0
         a.set_xlim(lo * 1e9, hi * 1e9)
-        a.set_ylim(-1.3 * loc_max, 2.3 * loc_max)        # 上に数値を書く余白
+        a.set_ylim(-1.3 * zoom_max, 2.3 * zoom_max)      # 上に数値を書く余白
         a.set_xlabel("Time (ns)")
         ty = f["type"]
         a.set_title(f"{face.capitalize()}: {TYPE_LABEL[ty]}", color=TYPE_COLOR[ty])
         txt = (f"$\\rho$ = {r.rho_best:+.2f},  $t' - \\tau$ = {r.lag_best_s*1e9:+.2f} ns\n"
-               f"{f['observed'] or '-'} (expected {f['expected']})")
+               f"{pol_label(f['observed'])} (expected {pol_label(f['expected'])})")
         a.text(0.02, 0.97, txt, transform=a.transAxes, va="top")
         if q == 0:
             a.set_ylabel("Amplitude (V/m)")
+        else:
+            a.tick_params(labelleft=False)
         a.legend(loc="upper right", frameon=False)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=100, bbox_inches="tight")
@@ -271,7 +351,7 @@ def main(argv=None) -> int:
     transmitted = tpl.polarity
     assumed = fs_json["theory"].get("transmitted_polarity_assumed", transmitted)
     if transmitted != assumed:
-        print(f"WARNING: transmitted waveform is {transmitted}, but the campaign assumed {assumed}. "
+        print(f"WARNING: transmitted waveform is {pol_label(transmitted)}, but the campaign assumed {pol_label(assumed)}. "
               f"Expected polarities in the case JSON may be wrong.")
     z0 = tpl.first_zero_of_autocorrelation_s()
     if LAG_MAX_S >= z0:
@@ -342,13 +422,21 @@ def main(argv=None) -> int:
     print(f"output   : {out_dir}")
     print(f"settings : T_w = {T_W_S*1e9:.2f} ns, |t' - tau| <= {LAG_MAX_S*1e9:.2f} ns, "
           f"|rho| >= {RHO_MIN}, template >= {TEMPLATE_LEVEL:.0%} of max, arrival = {ARRIVAL_DIMENSIONS}")
-    print(f"waveform : {transmitted}, delta_t = {tpl.delta_t_s*1e9:.3f} ns, "
+    print(f"waveform : {pol_label(transmitted)}, delta_t = {tpl.delta_t_s*1e9:.3f} ns, "
           f"crop {tpl.t_rel[0]*1e9:+.2f} .. {tpl.t_rel[-1]*1e9:+.2f} ns, autocorr. first zero {z0*1e9:.2f} ns")
     print(f"cases    : {len(todo)}" + ("" if not a.no_ascan else "  (no A-scan figures)"))
     print("-" * 100)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     plot_template(tpl, ref_fs, LAG_MAX_S, out_dir / "figs" / "transmitted_waveform.png")
+    sp = transmitted_spectrum(ref_fs)
+    plot_transmitted_spectrum(tpl, ref_fs, sp, out_dir / "figs" / "transmitted_spectrum.png")
+    settings["transmitted_waveform"]["spectrum"] = dict(
+        source="ref_freespace, whole trace", peak_hz=sp["peak_hz"],
+        half_amplitude_band_hz=[sp["half_lo_hz"], sp["half_hi_hz"]], half_amplitude_level_db=-6.02,
+        nfft=sp["nfft"])
+    print(f"spectrum : peak {sp['peak_hz']*1e-6:.0f} MHz, half amplitude {sp['half_lo_hz']*1e-6:.0f}"
+          f"-{sp['half_hi_hz']*1e-6:.0f} MHz")
 
     new_rows: List[Dict] = []
     traces: Dict[str, np.ndarray] = {}
@@ -471,8 +559,8 @@ def main(argv=None) -> int:
     if slab:
         print("\nslab check (should be Type 1 with |rho| close to 1):")
         for r in slab:
-            print(f"  {r['case_id']:28s} {r['face']:6s} expected {r['expected_polarity']} observed "
-                  f"{r['observed_polarity']:3s} rho {float(r['rho_best']):+.3f}  Type {r['type']}")
+            print(f"  {r['case_id']:28s} {r['face']:6s} expected {pol_label(r['expected_polarity'])} observed "
+                  f"{pol_label(r['observed_polarity']):5s} rho {float(r['rho_best']):+.3f}  Type {r['type']}")
     print("\ncounts (Type 1 / 2 / 3) at |rho| >= %.2f:" % RHO_MIN)
     pats = sorted({r["pattern"] for r in rows if r["group"] != "slab"})
     for p in pats:

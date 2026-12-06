@@ -52,6 +52,7 @@ ncc_v01/
 ├── analysis_settings.json     設定、δt、送信波形の切り出し範囲、自己相関のゼロ点（原稿に書く値の控え）
 ├── traces.npz                 背景を除いた全波形 x(t)（case_ids, x, dt）と送信波形
 ├── figs/transmitted_waveform.png   送信波形と切り出し範囲、自己相関と t′ の範囲
+├── figs/transmitted_spectrum.png   送信波形（V/m）と振幅スペクトル（dB）。ピーク周波数と半値（振幅 0.5 倍 = −6 dB）の帯域
 ├── ascan/                     ケースごとの A-scan と判定（原稿の図 4 の元）
 │   ├── rock/depth02m/H1.250m/rock_depth02m_H1.250m_W0.400m.png など   深さ > 高さ > 幅の違うケース
 │   └── slab/rock/slab_rock_depth02m_H0.500m.png など
@@ -80,11 +81,20 @@ ncc_v01/
 
 段階 2 は `type_reason` が `overlap` のものを Type 3 のまま残し、それ以外は `--rho-min` で分類し直す。
 
+### 送信波形のスペクトル
+
+`figs/transmitted_spectrum.png`（パネルのタイトルなし）
+* 左：自由空間の波形（V/m）、切り出した s(t)、主ピーク、δt。δt は主ピークの時刻から、送受信点の距離（1 m）を光速で伝わる時間を引いた値。
+* 右：計算時間全体の波形の振幅スペクトル（最大値を 0 dB）。半値（振幅 0.5 倍 = −6 dB）の帯域を red の横線で示す。
+  ピーク周波数と半値の帯域は analysis_settings.json の `transmitted_waveform.spectrum` にも記録する。
+
 ### A-scan 図
 
 * 上段のタイトルは `A-scan: d 2 m, h 1.25 m, w 0.4 m`（表 2 の公称値。平行平板は w を省く）。
 * 高さのフォルダ名とファイル名の寸法はメートル単位、小数 3 桁（`H0.125m`、`W0.400m`）。
   csv と traces.npz の `case_id` は元のまま（`rock_depth02m_H1250mm_W0400mm`）。
+* 下段の拡大パネル（上面、底面）の縦軸範囲は共通。黒いバーは t' を動かした範囲（τ ± 0.45 ns）、灰色の帯は時間窓（τ ± T_w）。
+* 図とターミナルでは極性を `N-P-N`、`P-N-P` と書く。csv と JSON は `NPN`、`PNP` のまま。
 
 ## 計算モデルの図（plot_model_geometry.py）
 
