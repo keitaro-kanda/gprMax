@@ -17,6 +17,8 @@ analyze_polarity.py が書いた polarity_results.csv だけを読み、まと�
   score_maps/score_map_<対象>_depthXXm.png/.pdf          補助図 (a)
       rho に期待される符号を掛けた値（+1 期待どおり、-1 逆）を連続的な色で示す。
       窓が重なる Type 3 は灰色、|rho| が閾値未満のマスには点を打つ。
+      カラーバーには閾値 ±rho_min の線を引き、score > rho_min が Type 1、< -rho_min が Type 2、
+      その間が Type 3 であることを示す。
   fresnel_normalized/fresnel_normalized_<対象>.png/.pdf    補助図 (b)
       横軸 w / 2 r_F。深さ 1, 2, 4 m で共通の高さについて、深さを並べて比べる。
   type_counts.csv   パターン・面ごとの Type 1/2/3 の件数
@@ -28,7 +30,7 @@ import csv
 import json
 import sys
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 import numpy as np
 
@@ -57,6 +59,7 @@ figure_style.apply()
 FACES = ("top", "bottom")
 TYPE_COLOR = {1: "#d62728", 2: "#1f77b4", 3: "#9a9a9a"}
 TYPE_NAME = {1: "Type 1", 2: "Type 2", 3: "Type 3"}
+TYPE_TEXT_COLOR = {1: TYPE_COLOR[1], 2: TYPE_COLOR[2], 3: "0.45"}   # 文字用（Type 3 の灰色は濃くする）
 TARGET_NAME = {"rock": "Rock", "void": "Void"}
 DEPTH_MARKER = {1.0: "o", 2.0: "s", 4.0: "^"}
 FRESNEL_PE = [patheffects.withStroke(linewidth=3.2, foreground="w")]
@@ -84,7 +87,7 @@ def load_rows(path: Path) -> List[Dict]:
     return rows
 
 
-def reclassify(r: Dict, rho_min: float) -> (int, str):
+def reclassify(r: Dict, rho_min: float) -> Tuple[int, str]:
     if r["type_reason"] in FIXED_TYPE3:
         return 3, r["type_reason"]
     rho = r["rho_best"]
@@ -213,7 +216,7 @@ def score_map(rows, target, depth, consts, out: Path, fresnel: bool, formats, rh
     cmap.set_bad("#9a9a9a")
     H = panel_height(hs)
     fig, axes = plt.subplots(1, 2, figsize=(14, H), sharey=True)
-    fig.subplots_adjust(left=0.08, right=0.87, bottom=1.45 / H, top=1 - 0.5 / H, wspace=0.06)
+    fig.subplots_adjust(left=0.08, right=0.835, bottom=1.45 / H, top=1 - 0.5 / H, wspace=0.06)
     for ax, f in zip(axes, FACES):
         pm = ax.pcolormesh(we, he, np.ma.masked_invalid(g[f]), cmap=cmap, vmin=-1, vmax=1,
                            edgecolors="w", linewidth=0.4)
@@ -231,16 +234,36 @@ def score_map(rows, target, depth, consts, out: Path, fresnel: bool, formats, rh
         set_value_ticks(ax, ws, hs)
         ax.set_title(f"{TARGET_NAME[target]} {f}, d = {depth:g} m")
     axes[0].set_ylabel("Height h (m)")
-    cax = fig.add_axes([0.89, 1.45 / H, 0.015, 1 - 1.95 / H])
+    cax = fig.add_axes([0.875, 1.45 / H, 0.015, 1 - 1.95 / H])
     cb = fig.colorbar(pm, cax=cax)
     cb.set_label("Agreement score")
-    handles = [Patch(color="#9a9a9a", label="Overlap"),
+    type_colorbar(cb, rho_min)
+    handles = [Patch(color="#9a9a9a", label="Overlap (Type 3)"),
                Line2D([], [], color="k", marker=".", ls="", label=f"$|\\rho|$ < {rho_min:g}")]
     if fresnel:
         handles.append(Line2D([], [], color="k", ls="--", lw=1.5, label="$w = 2r_{\\rm F}$"))
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False,
                bbox_to_anchor=(0.47, 0.0))
     save(fig, out, formats)
+
+
+def type_colorbar(cb, rho_min: float) -> None:
+    """カラーバーに Type の境界（score = ±rho_min）の線と、各区間の Type 名を示す。
+    数値の目盛り（-1, -rho_min, rho_min, 1）はカラーバーの左、Type 名は右（区間の中央、目盛り線なし、Type の色）。
+    左右に分けるのは、高さの少ない図や閾値が大きいときに数値と Type 名が重ならないようにするため"""
+    ax = cb.ax
+    for v in (-rho_min, rho_min):
+        ax.axhline(v, color="k", lw=1.5)
+    ax.set_yticks([-1.0, -rho_min, rho_min, 1.0])
+    ax.set_yticklabels([f"{v:g}" for v in (-1.0, -rho_min, rho_min, 1.0)])
+    mids = [(-1.0 - rho_min) / 2, 0.0, (1.0 + rho_min) / 2]
+    ax.set_yticks(mids, minor=True)
+    ax.set_yticklabels([TYPE_NAME[2], TYPE_NAME[3], TYPE_NAME[1]], minor=True)
+    ax.tick_params(axis="y", which="major", left=True, labelleft=True, right=False, labelright=False)
+    ax.tick_params(axis="y", which="minor", left=False, labelleft=False, right=False, labelright=True,
+                   length=0, pad=6)
+    for lab, k in zip(ax.yaxis.get_minorticklabels(), (2, 3, 1)):
+        lab.set_color(TYPE_TEXT_COLOR[k])
 
 
 def fresnel_normalized(rows_t, target, out: Path, formats, rho_min):
