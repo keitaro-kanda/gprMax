@@ -83,8 +83,11 @@ ncc_v01/
 
 ### 送信波形のスペクトル
 
+δt（主ピークの時刻 − 送受信点の距離 1 m / c。計算開始から主ピークが波源を出るまでの時間）は図に書かず、
+analysis_settings.json の `transmitted_waveform.delta_t_s` とターミナルの表示で確認する。
+
 `figs/transmitted_spectrum.png`（パネルのタイトルなし）
-* 左：自由空間の波形（V/m）、切り出した s(t)、主ピーク、δt。δt は主ピークの時刻から、送受信点の距離（1 m）を光速で伝わる時間を引いた値。
+* 左：自由空間の波形（V/m）、切り出した s(t)、主ピーク。
 * 右：計算時間全体の波形の振幅スペクトル（最大値を 0 dB）。半値（振幅 0.5 倍 = −6 dB）の帯域を red の横線で示す。
   ピーク周波数と半値の帯域は analysis_settings.json の `transmitted_waveform.spectrum` にも記録する。
 

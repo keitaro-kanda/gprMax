@@ -179,7 +179,6 @@ def plot_template(tpl: pc.Template, ref: pc.Trace, lag_max_s: float, out: Path) 
     a1.set_xlabel("Time (ns)")
     a1.set_ylabel("Normalized amplitude")
     a1.set_title("Transmitted waveform")
-    a1.text(0.02, 0.04, f"$\\delta t$ = {tpl.delta_t_s*1e9:.2f} ns", transform=a1.transAxes)
     a1.legend(loc="upper right", frameon=False)
     lag, ac = tpl.autocorrelation()
     a2.axvspan(-lag_max_s * 1e9, lag_max_s * 1e9, color="0.85", label="Range of $t'$")
@@ -222,7 +221,7 @@ def transmitted_spectrum(ref: pc.Trace) -> Dict:
 
 
 def plot_transmitted_spectrum(tpl: pc.Template, ref: pc.Trace, sp: Dict, out: Path) -> None:
-    """左: 送信波形（自由空間、V/m）、s(t)、主ピーク、delta t。右: 振幅スペクトル（最大値を 0 dB）と半値の帯域。
+    """左: 送信波形（自由空間、V/m）、s(t)、主ピーク。右: 振幅スペクトル（最大値を 0 dB）と半値の帯域。
     パネルのタイトルは付けない"""
     plt = _mpl()
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(13, 5))
@@ -232,7 +231,6 @@ def plot_transmitted_spectrum(tpl: pc.Template, ref: pc.Trace, sp: Dict, out: Pa
     ts = (np.arange(tpl.s.size) + k0) * tpl.dt * 1e9
     a1.plot(ts, tpl.s * abs(tpl.peak_amplitude), color="k", lw=1.8, label="s(t)")
     a1.axvline(t0, color="r", ls="--", lw=1.0, label="Main peak")
-    a1.text(0.02, 0.04, f"$\\delta t$ = {tpl.delta_t_s*1e9:.2f} ns", transform=a1.transAxes)
     a1.set_xlim(t0 - 4, t0 + 6)
     a1.set_xlabel("Time (ns)")
     a1.set_ylabel("Amplitude (V/m)")
