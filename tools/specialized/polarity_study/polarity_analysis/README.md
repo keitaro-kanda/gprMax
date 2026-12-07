@@ -19,8 +19,8 @@
 python analyze_polarity.py /Volumes/SSD_Kanda_BUFFALO/gprMax/domain_10x10/Polarity_EPS/polarity_v01
 
 # 段階 2
-python plot_polarity_maps.py /Volumes/SSD_Kanda_BUFFALO/gprMax/domain_10x10/Polarity_EPS/polarity_v01/analysis/ncc_v01
-python plot_polarity_maps.py .../analysis/ncc_v01 --rho-min 0.7      # 閾値を変えて描き直す（別フォルダに出る）
+python plot_polarity_maps.py /Volumes/SSD_Kanda_BUFFALO/gprMax/domain_10x10/Polarity_EPS/polarity_v01/analysis/ncc_v02
+python plot_polarity_maps.py .../analysis/ncc_v02 --rho-min 0.7      # 閾値を変えて描き直す（別フォルダに出る）
 ```
 
 パスを省略すると、`analyze_polarity.py` 先頭の `CAMPAIGN_DIR` と `ANALYSIS_NAME` を使う。
@@ -41,12 +41,12 @@ python plot_polarity_maps.py .../analysis/ncc_v01 --rho-min 0.7      # 閾値を
 | t′ の範囲 | \|t′ − τ\| ≤ 0.45 ns（送信波形の自己相関が最初に 0 になる時間差 0.47 ns より狭い） |
 | 極性 | \|ρ\| が最大となる t′ での ρ の符号（ρ > 0 = 送信波形と同じ NPN） |
 | Type 1 / 2 | 期待される極性と一致 / 逆 |
-| Type 3 | 上面と底面の時間窓が重なる（τ_bottom − τ_top < 2T_w。岩片 h = 0.125 m、空洞 h = 0.3 m）、または \|ρ\| < 0.5 |
+| Type 3 | 上面と底面のエコーが重なる（τ_bottom − τ_top が、送信波形の主ピークより前の長さと後の長さの大きい方 = 1.82 ns より小さい）、または \|ρ\| < 0.5 |
 
-## 出力（`<キャンペーン>/analysis/ncc_v01/`）
+## 出力（`<キャンペーン>/analysis/ncc_v02/`）
 
 ```
-ncc_v01/
+ncc_v02/
 ├── polarity_results.csv       1 ケース・1 面につき 1 行（下の列の説明）
 ├── slab_check.csv             平行平板計算の判定（Type 1、|ρ| ≈ 1 になるはず）
 ├── analysis_settings.json     設定、δt、送信波形の切り出し範囲、自己相関のゼロ点（原稿に書く値の控え）
@@ -81,13 +81,23 @@ ncc_v01/
 
 段階 2 は `type_reason` が `overlap` のものを Type 3 のまま残し、それ以外は `--rho-min` で分類し直す。
 
+### 上面と底面の重なり（ncc_v02 から）
+
+* 到達時刻の差 τ_bottom − τ_top（csv の `separation_ns`）が、送信波形 s(t) の主ピークより前の長さ（1.49 ns）と
+  後の長さ（1.82 ns）の大きい方より小さいとき、両面とも Type 3（`overlap`。csv の `pulses_overlap` = 1）。
+  相手のエコーの主ピークが自分の送信波形の範囲に入る場合にあたる。判定に使った長さは
+  analysis_settings.json の `method.overlap_separation_min_s` に記録する。
+* 時間窓（τ ± T_w）が重なるだけなら判定する。csv の `windows_overlap` は記録として残す。
+* ncc_v01 は時間窓の重なり（τ_bottom − τ_top < 2T_w = 3 ns）で Type 3 としていた。
+  岩片 h = 0.125 m と空洞 h = 0.3 m（差は約 2.0 ns）は、ncc_v01 では Type 3、ncc_v02 では判定する。
+
 ### 一致度の図（score_maps）
 
 * 一致度（agreement score）= ρ_best × σ。σ は期待される極性が送信波形と同じ（N-P-N）なら +1、逆（P-N-P）なら −1。
   |一致度| = |ρ_best| で、符号が Type 1（+）と Type 2（−）を分ける。
 * カラーバーに閾値 ±`--rho-min` の線を引き、左に数値（−1、−0.5、0.5、1）、右に区間の Type 名を書く
-  （一致度 > 0.5 が Type 1、< −0.5 が Type 2、その間が Type 3）。
-* 時間窓が重なるマスは灰色（凡例 `Overlap (Type 3)`）。|ρ| が閾値未満のマスには黒い点。
+  （一致度 ≥ 0.5 が Type 1、≤ −0.5 が Type 2、その間 |一致度| < 0.5 が Type 3）。
+* エコーが重なる Type 3 のマスは灰色（凡例 `Overlap (Type 3)`。該当がなければ凡例に出さない）。|ρ| が閾値未満のマスには黒い点。
 
 ### 送信波形のスペクトル
 
@@ -104,6 +114,9 @@ analysis_settings.json の `transmitted_waveform.delta_t_s` とターミナル�
 * 上段のタイトルは `A-scan: d 2 m, h 1.25 m, w 0.4 m`（表 2 の公称値。平行平板は w を省く）。
 * 高さのフォルダ名とファイル名の寸法はメートル単位、小数 3 桁（`H0.125m`、`W0.400m`）。
   csv と traces.npz の `case_id` は元のまま（`rock_depth02m_H1250mm_W0400mm`）。
+* 下段の拡大パネルの注記は、1 行目が一致度（`Agreement score = +0.95`。ρ_best × 期待される極性の符号で、
+  plot_polarity_maps.py の一致度の図と同じ値）、2 行目が判定した極性と期待される極性。
+  上面と底面のエコーが重なる Type 3 では、1 行目を `Overlap` とする。ρ_best と t′ − τ は polarity_results.csv にある。
 * 下段の拡大パネル（上面、底面）の縦軸範囲は共通。黒いバーは t' を動かした範囲（τ ± 0.45 ns）、灰色の帯は時間窓（τ ± T_w）。
 * 図とターミナルでは極性を `N-P-N`、`P-N-P` と書く。csv と JSON は `NPN`、`PNP` のまま。
 

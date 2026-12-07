@@ -50,13 +50,13 @@ sys.path.insert(0, str(HERE))
 
 import polarity_core as pc   # noqa: E402
 
-SCRIPT_VERSION = "1.3.0"
+SCRIPT_VERSION = "2.0.0"
 
 # =============================================================================
 # [EDIT HERE] 解析の設定（原稿 2.5 節）
 # =============================================================================
 CAMPAIGN_DIR = Path("/Volumes/SSD_Kanda_BUFFALO/gprMax/domain_10x10/Polarity_EPS/polarity_v01")
-ANALYSIS_NAME = "ncc_v01"
+ANALYSIS_NAME = "ncc_v02"
 
 T_W_S = 1.5e-9            # 時間窓の半幅 T_w
 LAG_MAX_S = 0.45e-9       # t' の範囲 |t' - tau| <= LAG_MAX
@@ -77,7 +77,7 @@ CSV_FIELDS = [
     "case_id", "group", "target", "pattern", "depth_m", "height_m", "width_m", "pair_key", "face",
     "expected_polarity", "reflection_coefficient",
     "t_nadir_ns", "delta_t_ns", "tau_ns", "window_start_ns", "window_end_ns",
-    "tau_as_built_ns", "windows_overlap",
+    "tau_as_built_ns", "separation_ns", "pulses_overlap", "windows_overlap",
     "fresnel_radius_m", "fresnel_diameter_m", "width_over_fresnel_diameter",
     "rho_best", "lag_best_ns", "rho_at_tau", "rho_pos_max", "rho_neg_min",
     "observed_polarity", "type", "type_reason",
@@ -139,6 +139,21 @@ def ascan_path(out_dir: Path, d: Dict) -> Path:
 def pol_label(p) -> str:
     """表示用の極性: NPN -> N-P-N（csv と JSON は NPN のまま）"""
     return "-".join(str(p)) if p else "-"
+
+
+def agreement_score(rho: float, expected: str, transmitted: str) -> float:
+    """一致度 = rho_best x (期待される極性が送信波形と同じなら +1、逆なら -1)。plot_polarity_maps.py と同じ定義"""
+    return (1.0 if expected == transmitted else -1.0) * rho
+
+
+def score_label(face: Dict, transmitted: str) -> str:
+    """拡大パネルの注記の 1 行目。時間窓が重なる場合は Overlap"""
+    if face["reason"] == pc.REASON_OVERLAP:
+        return "Overlap"
+    rho = face["res"].rho_best
+    if not np.isfinite(rho):
+        return "Agreement score = n/a"
+    return f"Agreement score = {agreement_score(rho, face['expected'], transmitted):+.2f}"
 
 
 def ascan_title(d: Dict) -> str:
@@ -310,7 +325,7 @@ def plot_ascan(path: Path, d: Dict, t: np.ndarray, x: np.ndarray, tpl: pc.Templa
         a.set_xlabel("Time (ns)")
         ty = f["type"]
         a.set_title(f"{face.capitalize()}: {TYPE_LABEL[ty]}", color=TYPE_COLOR[ty])
-        txt = (f"$\\rho$ = {r.rho_best:+.2f},  $t' - \\tau$ = {r.lag_best_s*1e9:+.2f} ns\n"
+        txt = (f"{score_label(f, tpl.polarity)}\n"
                f"{pol_label(f['observed'])} (expected {pol_label(f['expected'])})")
         a.text(0.02, 0.97, txt, transform=a.transAxes, va="top")
         if q == 0:
@@ -377,7 +392,8 @@ def main(argv=None) -> int:
             background_subtraction="x(t) = Ez(case) - Ez(ref_background)",
             t_w_s=T_W_S, lag_max_s=LAG_MAX_S, rho_min=RHO_MIN,
             template_level=TEMPLATE_LEVEL, arrival_dimensions=ARRIVAL_DIMENSIONS,
-            overlap_rule="Type 3 for both faces if tau_bottom - tau_top < 2 T_w",
+            overlap_rule="Type 3 for both faces if tau_bottom - tau_top < max(pre-peak, post-peak length of s(t))",
+            overlap_separation_min_s=pc.overlap_separation_min_s(tpl),
             polarity_rule="sign of rho at max |rho|; rho > 0 = same as transmitted waveform",
         ),
         transmitted_waveform=dict(
@@ -420,6 +436,8 @@ def main(argv=None) -> int:
     print(f"output   : {out_dir}")
     print(f"settings : T_w = {T_W_S*1e9:.2f} ns, |t' - tau| <= {LAG_MAX_S*1e9:.2f} ns, "
           f"|rho| >= {RHO_MIN}, template >= {TEMPLATE_LEVEL:.0%} of max, arrival = {ARRIVAL_DIMENSIONS}")
+    print(f"overlap  : Type 3 if tau_bottom - tau_top < {pc.overlap_separation_min_s(tpl)*1e9:.2f} ns "
+          f"(longer side of s(t) around its main peak)")
     print(f"waveform : {pol_label(transmitted)}, delta_t = {tpl.delta_t_s*1e9:.3f} ns, "
           f"crop {tpl.t_rel[0]*1e9:+.2f} .. {tpl.t_rel[-1]*1e9:+.2f} ns, autocorr. first zero {z0*1e9:.2f} ns")
     print(f"cases    : {len(todo)}" + ("" if not a.no_ascan else "  (no A-scan figures)"))
@@ -460,7 +478,8 @@ def main(argv=None) -> int:
         th = d["theory"][ARRIVAL_DIMENSIONS]
         th_ab = d["theory"]["as_built_effective"]
         taus = {f: th[f]["t_nadir_s"] + tpl.delta_t_s for f in FACES}
-        overlap = pc.windows_overlap(taus["top"], taus["bottom"], T_W_S)
+        overlap = pc.pulses_overlap(taus["top"], taus["bottom"], tpl)
+        win_overlap = pc.windows_overlap(taus["top"], taus["bottom"], T_W_S)
         faces = {}
         for f in FACES:
             res = pc.ncc_face(x, tr.dt, tpl, taus[f], T_W_S, LAG_MAX_S)
@@ -481,7 +500,8 @@ def main(argv=None) -> int:
                 tau_ns=res.tau_s * 1e9, window_start_ns=res.window_s[0] * 1e9,
                 window_end_ns=res.window_s[1] * 1e9,
                 tau_as_built_ns=(th_ab[f]["t_nadir_s"] + tpl.delta_t_s) * 1e9,
-                windows_overlap=int(overlap),
+                separation_ns=(taus["bottom"] - taus["top"]) * 1e9,
+                pulses_overlap=int(overlap), windows_overlap=int(win_overlap),
                 fresnel_radius_m=th[f]["fresnel_radius_m"], fresnel_diameter_m=th[f]["fresnel_diameter_m"],
                 width_over_fresnel_diameter="" if th[f]["width_over_fresnel_diameter"] is None
                 else th[f]["width_over_fresnel_diameter"],

@@ -15,7 +15,10 @@ polarity_core.py
                    窓 = [tau - T_w, tau + T_w]、t' は |t' - tau| <= LAG_MAX の範囲で動かす。
                    |rho| が最大となる t' での rho の符号を極性とする（rho > 0 なら送信波形と同じ極性）。
 5. 分類            期待される極性と一致 -> Type 1、逆 -> Type 2。
-                   上面と底面の窓が重なる、または |rho| < RHO_MIN -> Type 3（判定不能）。
+                   上面と底面のエコーが重なる、または |rho| < RHO_MIN -> Type 3（判定不能）。
+                   「重なる」は、到達時刻の差 tau_bottom - tau_top が、送信波形 s(t) の主ピークより前の長さと
+                   後の長さの大きい方より小さいこと（相手のエコーの主ピークが、自分の送信波形の範囲に入る）。
+                   時間窓 [tau - T_w, tau + T_w] が重なるだけなら判定する。
 
 rho^2 は、窓の中のエネルギーのうち送信波形の定数倍（最小二乗近似）で説明できる割合に等しい
 （送信波形が窓に収まっている場合）。
@@ -31,7 +34,7 @@ import numpy as np
 C0 = 299792458.0
 
 # Type 3 の理由
-REASON_OVERLAP = "overlap"          # 上面と底面の時間窓が重なる
+REASON_OVERLAP = "overlap"          # 上面と底面のエコー（送信波形の範囲）が重なる
 REASON_LOW_CORR = "low_corr"        # |rho| の最大値が閾値未満
 REASON_OUT_OF_RANGE = "out_of_range"  # 窓が計算時間の外にはみ出す
 REASON_NO_SIGNAL = "no_signal"      # 窓の中の振幅がゼロ
@@ -247,8 +250,18 @@ def classify(*, rho_best: float, observed: str, expected: str, overlap: bool,
 
 
 def windows_overlap(tau_top_s: float, tau_bottom_s: float, t_w_s: float) -> bool:
-    """上面と底面の時間窓 [tau - T_w, tau + T_w] が重なるか"""
+    """上面と底面の時間窓 [tau - T_w, tau + T_w] が重なるか（記録用。判定には使わない）"""
     return (tau_bottom_s - tau_top_s) < 2.0 * t_w_s
+
+
+def overlap_separation_min_s(tpl: Template) -> float:
+    """重なりの判定に使う長さ: 送信波形の主ピークより前の長さと後の長さの大きい方 [s]"""
+    return float(max(-tpl.t_rel[0], tpl.t_rel[-1]))
+
+
+def pulses_overlap(tau_top_s: float, tau_bottom_s: float, tpl: Template) -> bool:
+    """上面と底面のエコーが重なるか: 相手のエコーの主ピークが、自分の送信波形の範囲に入る"""
+    return (tau_bottom_s - tau_top_s) < overlap_separation_min_s(tpl)
 
 
 def fresnel_diameter_bottom(h_m, *, antenna_height_m: float, depth_top_m: float,

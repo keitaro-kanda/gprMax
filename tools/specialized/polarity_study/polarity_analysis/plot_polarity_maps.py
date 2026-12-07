@@ -16,9 +16,9 @@ analyze_polarity.py が書いた polarity_results.csv だけを読み、まと�
       横軸 幅 w、縦軸 高さ h、色 Type（1 赤、2 青、3 灰）。破線は w = 2 r_F（フレネル帯の直径）。
   score_maps/score_map_<対象>_depthXXm.png/.pdf          補助図 (a)
       rho に期待される符号を掛けた値（+1 期待どおり、-1 逆）を連続的な色で示す。
-      窓が重なる Type 3 は灰色、|rho| が閾値未満のマスには点を打つ。
-      カラーバーには閾値 ±rho_min の線を引き、score > rho_min が Type 1、< -rho_min が Type 2、
-      その間が Type 3 であることを示す。
+      上面と底面のエコーが重なる Type 3 は灰色（該当がなければ凡例に出さない）、|rho| が閾値未満のマスには点を打つ。
+      カラーバーには閾値 ±rho_min の線を引き、score >= rho_min が Type 1、<= -rho_min が Type 2、
+      その間（|score| < rho_min）が Type 3 であることを示す。
   fresnel_normalized/fresnel_normalized_<対象>.png/.pdf    補助図 (b)
       横軸 w / 2 r_F。深さ 1, 2, 4 m で共通の高さについて、深さを並べて比べる。
   type_counts.csv   パターン・面ごとの Type 1/2/3 の件数
@@ -42,7 +42,7 @@ import polarity_core as pc   # noqa: E402
 try:
     from analyze_polarity import CAMPAIGN_DIR, ANALYSIS_NAME, RHO_MIN
 except Exception:                      # pragma: no cover
-    CAMPAIGN_DIR, ANALYSIS_NAME, RHO_MIN = Path("."), "ncc_v01", 0.5
+    CAMPAIGN_DIR, ANALYSIS_NAME, RHO_MIN = Path("."), "ncc_v02", 0.5
 
 import matplotlib                      # noqa: E402
 matplotlib.use("Agg")
@@ -238,8 +238,10 @@ def score_map(rows, target, depth, consts, out: Path, fresnel: bool, formats, rh
     cb = fig.colorbar(pm, cax=cax)
     cb.set_label("Agreement score")
     type_colorbar(cb, rho_min)
-    handles = [Patch(color="#9a9a9a", label="Overlap (Type 3)"),
-               Line2D([], [], color="k", marker=".", ls="", label=f"$|\\rho|$ < {rho_min:g}")]
+    handles = []
+    if any(r["fixed3"] == 1.0 for r in rows):
+        handles.append(Patch(color="#9a9a9a", label="Overlap (Type 3)"))
+    handles.append(Line2D([], [], color="k", marker=".", ls="", label=f"$|\\rho|$ < {rho_min:g}"))
     if fresnel:
         handles.append(Line2D([], [], color="k", ls="--", lw=1.5, label="$w = 2r_{\\rm F}$"))
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False,
