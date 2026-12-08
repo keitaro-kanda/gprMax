@@ -28,6 +28,12 @@
     スナップショットの間隔（#snapshot の dx dy）は地形の格子と違ってよい。
     Ez はスナップショット自身の格子で描く。
 
+座標
+    横軸はアンテナからの水平距離（x - x_antenna）、縦軸は地表面からの深さ（y_surface - y、下向きが正）。
+    x_antenna は同じフォルダの .in の #hertzian_dipole から、y_surface はアンテナの真下で最も上にある
+    空気以外のセルの上端から読み、実行時に確認する（Enter でそのまま、数値を入れれば変更）。
+    拡大範囲もこの座標で入力する。
+
 時刻
     snapshot<n>.vti の時刻を n × (入力した時間間隔) とする（Ascan.in の書き方と同じ）。
 
@@ -160,10 +166,31 @@ def categorize(ids, names):
     return cat
 
 
-def extent_m(xs, ys, d):
-    """セルの外縁までの範囲 [m]（imshow の extent）。"""
-    return [xs.min() - d[0] / 2, xs.max() + d[0] / 2,
-            ys.min() - d[1] / 2, ys.max() + d[1] / 2]
+def extent_view(xs, ds, d):
+    """セルの外縁までの範囲 [m]（imshow の extent、origin='lower'）。
+    xs: アンテナからの水平距離（増加）、ds: 深さ（行の順に減少。0 行目が最も深い）。"""
+    return [xs[0] - d[0] / 2, xs[-1] + d[0] / 2, ds[0] + d[1] / 2, ds[-1] - d[1] / 2]
+
+
+def detect_antenna_x(folder):
+    """同じフォルダの .in の #hertzian_dipole の x [m]（計算領域の座標）。見つからなければ None。"""
+    for path in sorted(glob.glob(os.path.join(folder, '*.in'))):
+        with open(path, errors='replace') as fh:
+            for line in fh:
+                if line.strip().startswith('#hertzian_dipole:'):
+                    return float(line.split(':', 1)[1].split()[1]), path
+    return None, None
+
+
+def detect_surface_y(cat, xs, ys, d, x0):
+    """x0 の真下で、最も上にある空気以外のセルの上端の y [m]（計算領域の座標）。"""
+    nonair = np.flatnonzero(cat[:, int(np.argmin(np.abs(xs - x0)))] != 0)
+    return float(ys[nonair.max()] + d[1] / 2) if nonair.size else float(ys[-1] + d[1] / 2)
+
+
+def ask_float(prompt, default):
+    ans = input(f'{prompt} Default: {default:.4f} (Enter = default): ').strip()
+    return float(ans) if ans else default
 
 
 def snap_number(path):
@@ -183,14 +210,14 @@ def make_figure(cfg, with_profile):
         figsize = (width + 1.5, FIG_HEIGHT_IN)
     fig, ax = plt.subplots(figsize=figsize, dpi=VIDEO_DPI)
     ax.set_aspect('equal', 'box')
-    ax.set_xlabel('X [m]')
-    ax.set_ylabel('Y [m]')
+    ax.set_xlabel('Horizontal distance from antenna (m)')     # 計算モデルの図（図 1）と同じ表記
+    ax.set_ylabel('Depth below surface (m)')
 
     ax.imshow(cfg['geom_grid'], extent=cfg['gext'], origin='lower', cmap=CAT_CMAP, norm=CAT_NORM,
               interpolation='nearest', zorder=0)
-    ax.contour(cfg['gxs'], cfg['gys'], cfg['geom_grid'], levels=[0.5, 1.5, 2.5],
+    ax.contour(cfg['gxs'], cfg['gds'][::-1], cfg['geom_grid'][::-1], levels=[0.5, 1.5, 2.5],
                colors='k', linewidths=0.8, zorder=1)
-    ez_im = ax.imshow(np.zeros((cfg['sys'].size, cfg['sxs'].size)), extent=cfg['sext'], origin='lower',
+    ez_im = ax.imshow(np.zeros((cfg['sds'].size, cfg['sxs'].size)), extent=cfg['sext'], origin='lower',
                       cmap='seismic', vmin=-vr, vmax=vr, alpha=0.6, interpolation='nearest', zorder=2)
 
     divider = axgrid1.make_axes_locatable(ax)
@@ -207,24 +234,24 @@ def make_figure(cfg, with_profile):
         pax = divider.append_axes('right', size=PROFILE_SIZE, pad=1.3, sharey=ax)
         # 背景: 測線上の媒質（左と同じ色）と、その境界。横軸の範囲が変わっても全幅を塗る（axhspan）
         col = cfg['geom_grid'][:, cfg['gic']]
-        gys = cfg['gys']
+        gds = cfg['gds']
         cuts = np.flatnonzero(np.diff(col) != 0)
-        bounds = np.r_[cfg['gext'][2], 0.5 * (gys[cuts] + gys[cuts + 1]), cfg['gext'][3]]
+        bounds = np.r_[cfg['gext'][2], 0.5 * (gds[cuts] + gds[cuts + 1]), cfg['gext'][3]]
         for k, c in enumerate(np.r_[col[cuts], col[-1]]):
             pax.axhspan(bounds[k], bounds[k + 1], color=CATEGORY_COLORS[c], lw=0, zorder=0)
         for y in bounds[1:-1]:
             pax.axhline(y, color='k', lw=0.8, zorder=1)
         pax.axvline(0.0, color='0.5', lw=0.8, zorder=1)
-        line, = pax.plot(np.zeros(cfg['sys'].size), cfg['sys'], color='r', lw=1.2, zorder=3)
+        line, = pax.plot(np.zeros(cfg['sds'].size), cfg['sds'], color='r', lw=1.2, zorder=3)
         pax.xaxis.set_major_formatter(FormatStrFormatter('%g'))
         pax.set_xlabel('Normalized Ez')
         pax.tick_params(labelleft=False)
         parts.update(line=line, pax=pax)
 
     if cfg['zoom'] is not None:                  # imshow が範囲を変えるので最後に決める
-        x_min, x_max, y_min, y_max = cfg['zoom']
+        x_min, x_max, d_min, d_max = cfg['zoom']
         ax.set_xlim(x_min, x_max)
-        ax.set_ylim(y_min, y_max)
+        ax.set_ylim(d_max, d_min)                # 深さは下向きが正
     return parts
 
 
@@ -273,15 +300,16 @@ def _load(i):
         raise RuntimeError(f'Failed to load snapshot file {path}: {msg}')
     grid, xs, ys, d = slice2d(img, EZ_FIELD)
     grid = grid / cfg['max_abs']
+    xs, ds = xs - cfg['x_antenna'], cfg['y_surface'] - ys
     col = grid[:, int(np.argmin(np.abs(xs - cfg['x_center'])))]   # 格子が違うファイルにも対応
-    return grid, extent_m(xs, ys, d), col, ys
+    return grid, extent_view(xs, ds, d), col, ds
 
 
 def _peak(i):
-    """測線上の |Ez| の最大値（表示している y の範囲だけ）。横軸の範囲を決めるために使う。"""
-    _, _, col, ys = _load(i)
-    lo, hi = _W['cfg']['y_range']
-    m = (ys >= lo) & (ys <= hi)
+    """測線上の |Ez| の最大値（表示している深さの範囲だけ）。横軸の範囲を決めるために使う。"""
+    _, _, col, ds = _load(i)
+    lo, hi = _W['cfg']['depth_range']
+    m = (ds >= lo) & (ds <= hi)
     return float(np.abs(col[m]).max()) if m.any() else 0.0
 
 
@@ -325,11 +353,11 @@ def main():
     do_zoom = input('Generate zoomed plot? (y/n): ').strip().lower() == 'y'
     zoom = None
     if do_zoom:
-        x_min = float(input('Enter zoom x_min [m]: ').strip())
-        x_max = float(input('Enter zoom x_max [m]: ').strip())
-        y_min = float(input('Enter zoom y_min [m]: ').strip())
-        y_max = float(input('Enter zoom y_max [m]: ').strip())
-        zoom = (x_min, x_max, y_min, y_max)
+        x_min = float(input('Enter zoom min of horizontal distance from antenna [m]: ').strip())
+        x_max = float(input('Enter zoom max of horizontal distance from antenna [m]: ').strip())
+        d_min = float(input('Enter zoom min of depth below surface [m] (above surface < 0): ').strip())
+        d_max = float(input('Enter zoom max of depth below surface [m]: ').strip())
+        zoom = (x_min, x_max, d_min, d_max)
 
     ans = input(f'Change Ez color range? Default: {DEFAULT_VRANGE}. (y/n, Enter = n): ').strip().lower()
     if ans == 'y':
@@ -357,7 +385,7 @@ def main():
 
     output_dir = os.path.join(parent_dir, 'snapshot')
     if do_zoom:
-        output_dir = os.path.join(output_dir, f'zoom{x_min}_{x_max}_{y_min}_{y_max}')
+        output_dir = os.path.join(output_dir, f'zoom{x_min}_{x_max}_{d_min}_{d_max}')
     output_dir = output_dir + f'_vrange{vrange}'
     frame_dir = os.path.join(output_dir, 'snapshot_frames')
     profile_dir = os.path.join(output_dir, 'snapshot_profile_frames')
@@ -376,6 +404,17 @@ def main():
     geom_grid = categorize(geom_ids.astype(int), names)
     present = [CATEGORIES[c] for c in np.unique(geom_grid)]
     print(f'[INFO] Geometry {gxs.size} x {gys.size} cells, {len(names)} materials -> {present}')
+
+    # 座標の基準: アンテナの x と、その真下の地表面の y（計算領域の座標）
+    x_ant, in_path = detect_antenna_x(parent_dir)
+    if x_ant is None:
+        x_ant = float(0.5 * (gxs[0] + gxs[-1]))
+        print('[WARNING] #hertzian_dipole not found in *.in; using the center of the domain.')
+    else:
+        print(f'[INFO] Antenna x from {os.path.basename(in_path)}')
+    x_ant = ask_float('Antenna x in the model [m]?', x_ant)
+    y_surf = ask_float('Surface y in the model [m]?', detect_surface_y(geom_grid, gxs, gys, gd, x_ant))
+    gxs, gds = gxs - x_ant, y_surf - gys          # 以降はアンテナからの水平距離と深さ
 
     # --- スナップショット ------------------------------------------------------
     snap_paths = sorted(glob.glob(os.path.join(snap_dir, 'snapshot*.vti')), key=snap_number)
@@ -430,21 +469,23 @@ def main():
     _, sxs, sys_, sd = slice2d(img0, EZ_FIELD)
     print(f'[INFO] Snapshot grid {sxs.size} x {sys_.size} cells, spacing {sd[0]*100:.2f} cm')
 
-    # 測線: x 方向の中心（拡大時は拡大範囲の中心）に最も近い格子の列
-    gext = extent_m(gxs, gys, gd)
+    sxs, sds = sxs - x_ant, y_surf - sys_
+    # 測線: 水平方向の中心（拡大時は拡大範囲の中心）に最も近い格子の列
+    gext = extent_view(gxs, gds, gd)
     x_center = 0.5 * (x_min + x_max) if do_zoom else 0.5 * (gext[0] + gext[1])
     if do_profile:
-        print(f'[INFO] Profile line at x = {sxs[int(np.argmin(np.abs(sxs - x_center)))]:.3f} m')
+        print(f'[INFO] Profile line at {sxs[int(np.argmin(np.abs(sxs - x_center)))]:.3f} m from antenna')
 
-    width = FIG_HEIGHT_IN * (gxs.max() - gxs.min()) / (gys.max() - gys.min())
+    width = FIG_HEIGHT_IN * (gxs.max() - gxs.min()) / (gds.max() - gds.min())
     if do_zoom:
-        width = FIG_HEIGHT_IN * (x_max - x_min) / (y_max - y_min)
+        width = FIG_HEIGHT_IN * (x_max - x_min) / (d_max - d_min)
     cfg = dict(vrange=vrange, width=width, zoom=zoom, dt_ns=dt_ns, max_abs=max_abs,
-               geom_grid=geom_grid, gxs=gxs, gys=gys, gext=gext,
-               sxs=sxs, sys=sys_, sext=extent_m(sxs, sys_, sd),
+               x_antenna=x_ant, y_surface=y_surf,
+               geom_grid=geom_grid, gxs=gxs, gds=gds, gext=gext,
+               sxs=sxs, sds=sds, sext=extent_view(sxs, sds, sd),
                ic=int(np.argmin(np.abs(sxs - x_center))), gic=int(np.argmin(np.abs(gxs - x_center))),
                x_center=x_center, do_profile=do_profile, snap_paths=snap_paths,
-               y_range=(y_min, y_max) if do_zoom else (gext[2], gext[3]),
+               depth_range=(d_min, d_max) if do_zoom else (gext[3], gext[2]),
                frame_dir=frame_dir, profile_dir=profile_dir)
 
     # --- フレーム（並列） --------------------------------------------------------
