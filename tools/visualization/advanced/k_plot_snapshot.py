@@ -1,9 +1,20 @@
 #!/usr/bin/env python3
 """gprMax のスナップショット（.vti）を地形に重ねて動画にする。
 
-入力は input() で与える：geometry.vti のパス、スナップショットの時間間隔、拡大範囲、色の範囲。
+入力は input() で与える：geometry.vti のパス、スナップショットの時間間隔、拡大範囲、色の範囲、
+電場プロファイルの図を作るか、並列処理のプロセス数。
 同じフォルダの *_snaps フォルダから snapshot<番号>.vti を読み、
 <geometry.vti のフォルダ>/snapshot.../ にフレーム画像（PNG）と動画（MP4）を書く。
+
+出力
+    snapshot_frames/frame_XXX.png, snapshot_animation.mp4
+        スナップショットのみ（従来の図）
+    snapshot_profile_frames/frame_XXX.png, snapshot_profile_animation.mp4（プロファイルの図を作る場合）
+        左：スナップショット。測線（x 方向の中心、拡大時は拡大範囲の中心）を黒の点線で示す。
+        右：測線上の規格化 Ez（横軸）と Y（縦軸、左と共通）。背景に測線上の媒質を左と同じ色で塗る。
+            スナップショットの色の範囲は固定。右パネルの横軸の範囲 ±L は、表示している範囲の |Ez| の
+            最大値に合わせて 1-2-5 の階段（1, 0.5, 0.2, 0.1, 0.05, ...）で変える。L はパネルの上に
+            「Range: ±L」と書き、L が変わってから 1 秒間は red の太字にする。
 
 地形の表示
     材料を「空気 / レゴリス / 氷層 / 岩石」の 4 種類に分けて塗り、その境界だけを線で描く。
@@ -20,21 +31,29 @@
 
 時刻
     snapshot<n>.vti の時刻を n × (入力した時間間隔) とする（Ascan.in の書き方と同じ）。
+
+速さのための工夫
+    ・VTI の値は、格子の点数・原点・間隔から直接 2 次元に並べる（座標の配列を作らない）。
+    ・フレームは PNG を 1 回だけ描き、動画はその PNG から ffmpeg で作る（動画は VIDEO_DPI 相当に縮める）。
+    ・フレームの読み込みと描画を複数のプロセスで並列に行う。
 """
 import glob
+import multiprocessing as mp
 import os
 import re
+import subprocess
+import time
 import xml.etree.ElementTree as ET
 
-import numpy as np
-import matplotlib.pyplot as plt
-import matplotlib.animation as animation
-from matplotlib.colors import BoundaryNorm, ListedColormap
-from matplotlib.ticker import FormatStrFormatter
-import mpl_toolkits.axes_grid1 as axgrid1
-from vtkmodules.vtkIOXML import vtkXMLImageDataReader
-from vtkmodules.vtkFiltersCore import vtkCellCenters
-from vtkmodules.util.numpy_support import vtk_to_numpy
+import matplotlib
+matplotlib.use('Agg')
+import numpy as np                               # noqa: E402
+import matplotlib.pyplot as plt                  # noqa: E402
+from matplotlib.colors import BoundaryNorm, ListedColormap  # noqa: E402
+from matplotlib.ticker import FormatStrFormatter  # noqa: E402
+import mpl_toolkits.axes_grid1 as axgrid1        # noqa: E402
+from vtkmodules.vtkIOXML import vtkXMLImageDataReader  # noqa: E402
+from vtkmodules.util.numpy_support import vtk_to_numpy  # noqa: E402
 
 # 図の共通ルール
 #   文字の大きさ：タイトル・軸ラベル 18、目盛り・凡例・図中の文字 14
@@ -50,11 +69,20 @@ plt.rcParams.update({'axes.titlesize': 18, 'axes.labelsize': 18, 'figure.titlesi
 DEFAULT_VRANGE = 0.03          # Ez の色の範囲（最大値で割った値の ±）
 EZ_FIELD = 'E-field'
 FPS = 10
-FRAME_DPI = 300
+FRAME_DPI = 300                # フレームの PNG
+VIDEO_DPI = 120                # 動画（PNG を縮めて作る）
 FIG_HEIGHT_IN = 8.0
+PROFILE_SIZE = '35%'           # 右パネルの幅（スナップショットのパネルに対する割合）
+# 右パネルの横軸の範囲（±L）。L はフレームごとに次の値から選ぶ（1-2-5 の階段）
+PROFILE_LEVELS = sorted(m * 10.0 ** e for e in range(-3, 3) for m in (1, 2, 5))   # 下限 0.001（ノイズまで拡大しない）
+PROFILE_FILL = 0.9             # 表示範囲の中の |Ez| の最大値が、L の 90% 以下になる最小の L を選ぶ
+PROFILE_HOLD = FPS             # 先の HOLD フレーム（1 秒）の最大値で L を決める（細かく上下しないように）
+PROFILE_MARK = FPS             # L が変わってから MARK フレーム（1 秒）は、範囲の表示を red の太字にする
 
 CATEGORIES = ('air', 'regolith', 'ice', 'rock')
 CATEGORY_COLORS = ('white', '0.70', '0.50', '0.15')
+CAT_CMAP = ListedColormap(CATEGORY_COLORS)
+CAT_NORM = BoundaryNorm(np.arange(-0.5, len(CATEGORIES)), len(CATEGORIES))
 
 
 # =============================================================================
@@ -79,29 +107,24 @@ def read_vti_image_safe(filename):
         return False, None, str(e)
 
 
-def extract_slice(img, field_name, target_z=0.0, tol=1e-6):
-    """target_z に最も近い面の (x, y) 座標と値（3 成分なら z 成分）を返す。"""
-    pd = img.GetPointData()
-    array = pd.GetArray(field_name)
+def slice2d(img, field_name, target_z=0.0):
+    """target_z に最も近い面の値を 2 次元配列 [y, x] で返す（3 成分なら z 成分）。
+    戻り値: 値 [y, x]、x、y、セル幅 (dx, dy)。セルの値ならセルの中心の座標。
+    座標の配列は作らず、格子の点数・原点・間隔から直接並べる（VTK は x が最も速く変わる順）。"""
+    nx, ny, nz = img.GetDimensions()
+    ox, oy, oz = img.GetOrigin()
+    dx, dy, dz = img.GetSpacing()
+    array = img.GetPointData().GetArray(field_name)
     if array is None:
         array = img.GetCellData().GetArray(field_name)
         if array is None:
             raise KeyError(f"Field '{field_name}' not found.")
-        center = vtkCellCenters()
-        center.SetInputData(img)
-        center.Update()
-        mesh = center.GetOutput()
-    else:
-        mesh = img
-    pts = vtk_to_numpy(mesh.GetPoints().GetData()).reshape(-1, 3)
-    vals = vtk_to_numpy(array)
-    uniq = np.unique(pts[:, 2])
-    slice_z = uniq[np.argmin(np.abs(uniq - target_z))]
-    mask = np.isclose(pts[:, 2], slice_z, atol=tol)
-    vals2d = vals[mask]
-    if vals2d.ndim > 1 and vals2d.shape[1] >= 3:
-        vals2d = vals2d[:, 2]
-    return pts[mask][:, :2], vals2d
+        nx, ny, nz = max(nx - 1, 1), max(ny - 1, 1), max(nz - 1, 1)
+        ox, oy, oz = ox + dx / 2, oy + dy / 2, oz + dz / 2
+    v = vtk_to_numpy(array).reshape(nz, ny, nx, -1)
+    k = int(np.argmin(np.abs(oz + dz * np.arange(nz) - target_z)))
+    v = v[k, :, :, 2] if v.shape[-1] >= 3 else v[k, :, :, 0]
+    return v, ox + dx * np.arange(nx), oy + dy * np.arange(ny), (dx, dy)
 
 
 def material_names(path):
@@ -139,16 +162,6 @@ def categorize(ids, names):
     return cat
 
 
-def to_grid(coords, vals):
-    """散らばった (x, y, 値) を規則格子に並べる。戻り値: 格子 [y, x]、x、y、セル幅 (dx, dy)。"""
-    xs, ys = np.unique(coords[:, 0]), np.unique(coords[:, 1])
-    grid = np.zeros((ys.size, xs.size))
-    grid[np.searchsorted(ys, coords[:, 1]), np.searchsorted(xs, coords[:, 0])] = vals
-    dx = float(np.median(np.diff(xs))) if xs.size > 1 else 1.0
-    dy = float(np.median(np.diff(ys))) if ys.size > 1 else 1.0
-    return grid, xs, ys, (dx, dy)
-
-
 def extent_m(xs, ys, d):
     """セルの外縁までの範囲 [m]（imshow の extent）。"""
     return [xs.min() - d[0] / 2, xs.max() + d[0] / 2,
@@ -157,6 +170,156 @@ def extent_m(xs, ys, d):
 
 def snap_number(path):
     return int(os.path.splitext(os.path.basename(path))[0].replace('snapshot', ''))
+
+
+# =============================================================================
+# 図
+# =============================================================================
+def make_figure(cfg, with_profile):
+    """図を 1 枚作る。戻り値は、フレームごとに書き換える部品の辞書。"""
+    vr = cfg['vrange']
+    width = cfg['width']
+    if with_profile:      # 左パネル + カラーバー + 右パネル（35%）と間隔 1.4 in が、既定の余白の内側に収まる幅
+        figsize = ((0.77 * width * 1.38 + 1.4) / 0.775 + 0.3, FIG_HEIGHT_IN)
+    else:
+        figsize = (width + 1.5, FIG_HEIGHT_IN)
+    fig, ax = plt.subplots(figsize=figsize, dpi=VIDEO_DPI)
+    ax.set_aspect('equal', 'box')
+    ax.set_xlabel('X [m]')
+    ax.set_ylabel('Y [m]')
+
+    ax.imshow(cfg['geom_grid'], extent=cfg['gext'], origin='lower', cmap=CAT_CMAP, norm=CAT_NORM,
+              interpolation='nearest', zorder=0)
+    ax.contour(cfg['gxs'], cfg['gys'], cfg['geom_grid'], levels=[0.5, 1.5, 2.5],
+               colors='k', linewidths=0.8, zorder=1)
+    ez_im = ax.imshow(np.zeros((cfg['sys'].size, cfg['sxs'].size)), extent=cfg['sext'], origin='lower',
+                      cmap='seismic', vmin=-vr, vmax=vr, alpha=0.6, interpolation='nearest', zorder=2)
+
+    divider = axgrid1.make_axes_locatable(ax)
+    cax = divider.append_axes('right', size='3%', pad=0.1)
+    cbar = plt.colorbar(ez_im, cax=cax, ticks=[-vr, 0.0, vr])
+    cbar.ax.yaxis.set_major_formatter(FormatStrFormatter('%.2f'))
+    cbar.set_label('Normalized Ez')
+    cbar.ax.grid(False)
+    parts = dict(fig=fig, ax=ax, ez_im=ez_im, line=None)
+
+    if with_profile:
+        x_line = cfg['sxs'][cfg['ic']]
+        ax.axvline(x_line, color='k', ls=':', lw=1.5, zorder=3)          # 測線
+        pax = divider.append_axes('right', size=PROFILE_SIZE, pad=1.3, sharey=ax)
+        # 背景: 測線上の媒質（左と同じ色）と、その境界。横軸の範囲が変わっても全幅を塗る（axhspan）
+        col = cfg['geom_grid'][:, cfg['gic']]
+        gys = cfg['gys']
+        cuts = np.flatnonzero(np.diff(col) != 0)
+        bounds = np.r_[cfg['gext'][2], 0.5 * (gys[cuts] + gys[cuts + 1]), cfg['gext'][3]]
+        for k, c in enumerate(np.r_[col[cuts], col[-1]]):
+            pax.axhspan(bounds[k], bounds[k + 1], color=CATEGORY_COLORS[c], lw=0, zorder=0)
+        for y in bounds[1:-1]:
+            pax.axhline(y, color='k', lw=0.8, zorder=1)
+        pax.axvline(0.0, color='0.5', lw=0.8, zorder=1)
+        line, = pax.plot(np.zeros(cfg['sys'].size), cfg['sys'], color='r', lw=1.2, zorder=3)
+        pax.xaxis.set_major_formatter(FormatStrFormatter('%g'))
+        pax.set_xlabel('Normalized Ez')
+        pax.tick_params(labelleft=False)
+        parts.update(line=line, pax=pax)
+
+    if cfg['zoom'] is not None:                  # imshow が範囲を変えるので最後に決める
+        x_min, x_max, y_min, y_max = cfg['zoom']
+        ax.set_xlim(x_min, x_max)
+        ax.set_ylim(y_min, y_max)
+    return parts
+
+
+def draw_frame(parts, grid, sext, title, path, profile=None):
+    """1 フレームを描いて PNG に保存する。profile = (測線上の Ez, 横軸の範囲 L, 範囲を強調するか)"""
+    parts['ez_im'].set_data(grid)
+    parts['ez_im'].set_extent(sext)
+    if profile is not None:
+        col, level, mark = profile
+        pax = parts['pax']
+        parts['line'].set_xdata(col)
+        pax.set_xlim(-level, level)
+        pax.set_xticks([-level, 0.0, level])
+        pax.set_title(f'Range: ±{level:g}', color='r' if mark else 'k',
+                      fontweight='bold' if mark else 'normal')
+        parts['fig'].suptitle(title)
+    else:
+        parts['ax'].set_title(title)
+    parts['fig'].savefig(path, dpi=FRAME_DPI)
+
+
+def profile_levels(peaks):
+    """フレームごとの横軸の範囲 L と、範囲を強調するか（L が変わってから PROFILE_MARK フレーム）。
+    L は、そのフレームから先 PROFILE_HOLD フレームの最大値を PROFILE_FILL で割った値以上の、最小の段。
+    先の最大値で決めるので、線が枠からはみ出さず、段が細かく上下しない。"""
+    peaks = np.asarray(peaks, float)
+    levels, marks, last = [], [], -10 ** 9
+    for i in range(peaks.size):
+        need = peaks[i:i + PROFILE_HOLD].max() / PROFILE_FILL
+        lv = next((v for v in PROFILE_LEVELS if v >= need), PROFILE_LEVELS[-1])
+        if levels and lv != levels[-1]:
+            last = i
+        levels.append(lv)
+        marks.append(i - last < PROFILE_MARK)
+    return levels, marks
+
+
+# =============================================================================
+# 並列処理（プロセスごとに図を作り、フレームを描く）
+# =============================================================================
+_W = {}
+
+
+def _init_worker(cfg):
+    _W['cfg'] = cfg
+    _W['plain'] = make_figure(cfg, with_profile=False)
+    _W['profile'] = make_figure(cfg, with_profile=True) if cfg['do_profile'] else None
+
+
+def _load(i):
+    """i 番目のスナップショットの規格化 Ez [y, x]、範囲、測線上の Ez。"""
+    cfg = _W['cfg']
+    path = cfg['snap_paths'][i]
+    ok, img, msg = read_vti_image_safe(path)
+    if not ok:
+        raise RuntimeError(f'Failed to load snapshot file {path}: {msg}')
+    grid, xs, ys, d = slice2d(img, EZ_FIELD)
+    grid = grid / cfg['max_abs']
+    col = grid[:, int(np.argmin(np.abs(xs - cfg['x_center'])))]   # 格子が違うファイルにも対応
+    return grid, extent_m(xs, ys, d), col, ys
+
+
+def _peak(i):
+    """測線上の |Ez| の最大値（表示している y の範囲だけ）。横軸の範囲を決めるために使う。"""
+    _, _, col, ys = _load(i)
+    lo, hi = _W['cfg']['y_range']
+    m = (ys >= lo) & (ys <= hi)
+    return float(np.abs(col[m]).max()) if m.any() else 0.0
+
+
+def _render(task):
+    """i 番目のスナップショットを読み、図を描く。task = (i, L, 強調するか)"""
+    i, level, mark = task
+    cfg = _W['cfg']
+    grid, sext, col, _ = _load(i)
+    title = f'Time = {snap_number(cfg["snap_paths"][i]) * cfg["dt_ns"]:.3f} ns'
+    name = f'frame_{i + 1:03d}.png'
+    draw_frame(_W['plain'], grid, sext, title, os.path.join(cfg['frame_dir'], name))
+    if _W['profile'] is not None:
+        draw_frame(_W['profile'], grid, sext, title, os.path.join(cfg['profile_dir'], name),
+                   (col, level, mark))
+    return i
+
+
+def make_video(frame_dir, video_path):
+    """PNG の連番から MP4 を作る（VIDEO_DPI 相当に縮める。幅と高さは偶数にそろえる）。"""
+    s = VIDEO_DPI / FRAME_DPI
+    ffmpeg = plt.rcParams['animation.ffmpeg_path']
+    cmd = [ffmpeg, '-y', '-loglevel', 'error', '-framerate', str(FPS),
+           '-i', os.path.join(frame_dir, 'frame_%03d.png'),
+           '-vf', f'scale=trunc(iw*{s}/2)*2:trunc(ih*{s}/2)*2',
+           '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-metadata', 'artist=gprMax', video_path]
+    subprocess.run(cmd, check=True)
 
 
 # =============================================================================
@@ -172,11 +335,13 @@ def main():
     dt_ns = float(input('Enter time step between snapshots [ns]: ').strip())
 
     do_zoom = input('Generate zoomed plot? (y/n): ').strip().lower() == 'y'
+    zoom = None
     if do_zoom:
         x_min = float(input('Enter zoom x_min [m]: ').strip())
         x_max = float(input('Enter zoom x_max [m]: ').strip())
         y_min = float(input('Enter zoom y_min [m]: ').strip())
         y_max = float(input('Enter zoom y_max [m]: ').strip())
+        zoom = (x_min, x_max, y_min, y_max)
 
     ans = input(f'Change Ez color range? Default: {DEFAULT_VRANGE}. (y/n, Enter = n): ').strip().lower()
     if ans == 'y':
@@ -186,6 +351,12 @@ def main():
             print('[WARNING] Invalid input. Using default color range.')
         vrange = DEFAULT_VRANGE
     print(f'[INFO] Ez color range: ±{vrange}')
+
+    do_profile = input('Generate profile plot? (y/n): ').strip().lower() == 'y'
+
+    n_default = max((os.cpu_count() or 2) - 1, 1)
+    ans = input(f'Number of worker processes? Default: {n_default} (Enter = default): ').strip()
+    n_workers = int(ans) if ans else n_default
 
     snap_dirs = [d for d in os.listdir(parent_dir) if d.endswith('_snaps')]
     if len(snap_dirs) == 1:
@@ -201,8 +372,10 @@ def main():
         output_dir = os.path.join(output_dir, f'zoom{x_min}_{x_max}_{y_min}_{y_max}')
     output_dir = output_dir + f'_vrange{vrange}'
     frame_dir = os.path.join(output_dir, 'snapshot_frames')
+    profile_dir = os.path.join(output_dir, 'snapshot_profile_frames')
     os.makedirs(frame_dir, exist_ok=True)
-    output_video_path = os.path.join(output_dir, 'snapshot_animation.mp4')
+    if do_profile:
+        os.makedirs(profile_dir, exist_ok=True)
 
     # --- 地形 ----------------------------------------------------------------
     print('[INFO] Reading geometry...')
@@ -210,11 +383,10 @@ def main():
     arrs = geom_img.GetCellData() if geom_img.GetCellData().GetNumberOfArrays() else geom_img.GetPointData()
     if arrs.GetNumberOfArrays() == 0:
         raise RuntimeError('No data in geometry.vti')
-    geom_coords, geom_ids = extract_slice(geom_img, arrs.GetArrayName(0))
+    geom_ids, gxs, gys, gd = slice2d(geom_img, arrs.GetArrayName(0))
     names = material_names(geometry_path)
-    cat_vals = categorize(geom_ids.astype(int), names)
-    geom_grid, gxs, gys, gd = to_grid(geom_coords, cat_vals)
-    present = [CATEGORIES[c] for c in np.unique(cat_vals)]
+    geom_grid = categorize(geom_ids.astype(int), names)
+    present = [CATEGORIES[c] for c in np.unique(geom_grid)]
     print(f'[INFO] Geometry {gxs.size} x {gys.size} cells, {len(names)} materials -> {present}')
 
     # --- スナップショット ------------------------------------------------------
@@ -237,7 +409,7 @@ def main():
             failed.append((idx, path, msg))
             continue
         try:
-            _, vals = extract_slice(img, EZ_FIELD)
+            vals, _, _, _ = slice2d(img, EZ_FIELD)
             if vals.size:
                 max_abs = max(max_abs, float(np.abs(vals).max()))
         except Exception as e:                   # noqa: BLE001
@@ -267,64 +439,57 @@ def main():
     ok, img0, msg = read_vti_image_safe(snap_paths[0])
     if not ok:
         raise RuntimeError(f'Failed to load {snap_paths[0]}: {msg}')
-    c0, v0 = extract_slice(img0, EZ_FIELD)
-    ez0, sxs, sys_, sd = to_grid(c0, v0 / max_abs)
+    _, sxs, sys_, sd = slice2d(img0, EZ_FIELD)
     print(f'[INFO] Snapshot grid {sxs.size} x {sys_.size} cells, spacing {sd[0]*100:.2f} cm')
 
-    # --- 図 ------------------------------------------------------------------
+    # 測線: x 方向の中心（拡大時は拡大範囲の中心）に最も近い格子の列
+    gext = extent_m(gxs, gys, gd)
+    x_center = 0.5 * (x_min + x_max) if do_zoom else 0.5 * (gext[0] + gext[1])
+    if do_profile:
+        print(f'[INFO] Profile line at x = {sxs[int(np.argmin(np.abs(sxs - x_center)))]:.3f} m')
+
     width = FIG_HEIGHT_IN * (gxs.max() - gxs.min()) / (gys.max() - gys.min())
     if do_zoom:
         width = FIG_HEIGHT_IN * (x_max - x_min) / (y_max - y_min)
-    fig, ax = plt.subplots(figsize=(width + 1.5, FIG_HEIGHT_IN), dpi=120)
-    ax.set_aspect('equal', 'box')
-    ax.set_xlabel('X [m]')
-    ax.set_ylabel('Y [m]')
+    cfg = dict(vrange=vrange, width=width, zoom=zoom, dt_ns=dt_ns, max_abs=max_abs,
+               geom_grid=geom_grid, gxs=gxs, gys=gys, gext=gext,
+               sxs=sxs, sys=sys_, sext=extent_m(sxs, sys_, sd),
+               ic=int(np.argmin(np.abs(sxs - x_center))), gic=int(np.argmin(np.abs(gxs - x_center))),
+               x_center=x_center, do_profile=do_profile, snap_paths=snap_paths,
+               y_range=(y_min, y_max) if do_zoom else (gext[2], gext[3]),
+               frame_dir=frame_dir, profile_dir=profile_dir)
 
-    gext = extent_m(gxs, gys, gd)
-    ax.imshow(geom_grid, extent=gext, origin='lower', cmap=ListedColormap(CATEGORY_COLORS),
-              norm=BoundaryNorm(np.arange(-0.5, len(CATEGORIES)), len(CATEGORIES)),
-              interpolation='nearest', zorder=0)
-    ax.contour(gxs, gys, geom_grid, levels=[0.5, 1.5, 2.5],
-               colors='k', linewidths=0.8, zorder=1)
+    # --- フレーム（並列） --------------------------------------------------------
+    n = len(snap_paths)
+    print(f'[INFO] Rendering {n} frames with {n_workers} process(es)...')
+    t0 = time.time()
+    pool = mp.Pool(n_workers, initializer=_init_worker, initargs=(cfg,)) if n_workers > 1 else None
+    if pool is None:
+        _init_worker(cfg)
+    try:
+        levels, marks = [None] * n, [False] * n
+        if do_profile:                           # 横軸の範囲を決めるため、先に測線上の最大値だけを読む
+            peaks = list(pool.imap(_peak, range(n)) if pool else map(_peak, range(n)))
+            levels, marks = profile_levels(peaks)
+            steps = [i for i in range(n) if i == 0 or levels[i] != levels[i - 1]]
+            print('[INFO] Profile range: ' + ' -> '.join(
+                f'±{levels[i]:g} ({snap_number(snap_paths[i]) * dt_ns:.1f} ns)' for i in steps))
+        tasks = list(zip(range(n), levels, marks))
+        for k, _ in enumerate(pool.imap_unordered(_render, tasks) if pool else map(_render, tasks), start=1):
+            print(f'[INFO] Saved frame {k}/{n}')
+    finally:
+        if pool is not None:
+            pool.close()
+            pool.join()
+    print(f'[INFO] Frames done in {time.time() - t0:.1f} s')
 
-    vmin, vmax = -vrange, vrange
-    ez_im = ax.imshow(ez0, extent=extent_m(sxs, sys_, sd), origin='lower', cmap='seismic',
-                      vmin=vmin, vmax=vmax, alpha=0.6, interpolation='nearest', zorder=2)
-    if do_zoom:
-        ax.set_xlim(x_min, x_max)
-        ax.set_ylim(y_min, y_max)
-    cax = axgrid1.make_axes_locatable(ax).append_axes('right', size='3%', pad=0.1)
-    cbar = plt.colorbar(ez_im, cax=cax, ticks=[vmin, 0.0, vmax])
-    cbar.ax.yaxis.set_major_formatter(FormatStrFormatter('%.2f'))
-    cbar.set_label('Normalized Ez')
-    cbar.ax.grid(False)
-
-    iy = np.searchsorted(sys_, c0[:, 1])
-    ix = np.searchsorted(sxs, c0[:, 0])
-
-    def update(i):
-        path = snap_paths[i]
-        ok, img, msg = read_vti_image_safe(path)
-        if not ok:
-            raise RuntimeError(f'Failed to load snapshot file {path}: {msg}')
-        coords, vals = extract_slice(img, EZ_FIELD)
-        grid = np.zeros_like(ez0)
-        if coords.shape == c0.shape:
-            grid[iy, ix] = vals / max_abs
-        else:                                    # 格子が違うファイルが混ざっていたとき
-            grid, _, _, _ = to_grid(coords, vals / max_abs)
-        ez_im.set_data(grid)
-        ax.set_title(f'Time = {snap_number(path) * dt_ns:.3f} ns')
-        frame_path = os.path.join(frame_dir, f'frame_{i + 1:03d}.png')
-        fig.savefig(frame_path, dpi=FRAME_DPI)
-        print(f'[INFO] Saved frame {i + 1}/{len(snap_paths)}')
-        return [ez_im]
-
-    print('[INFO] Starting animation...')
-    ani = animation.FuncAnimation(fig, update, frames=len(snap_paths), blit=True)
-    writer = animation.writers['ffmpeg'](fps=FPS, metadata={'artist': 'gprMax'})
-    ani.save(output_video_path, writer=writer)
-    print(f'[INFO] Saved animation to {output_video_path}')
+    # --- 動画 ----------------------------------------------------------------
+    make_video(frame_dir, os.path.join(output_dir, 'snapshot_animation.mp4'))
+    print(f'[INFO] Saved animation to {os.path.join(output_dir, "snapshot_animation.mp4")}')
+    if do_profile:
+        make_video(profile_dir, os.path.join(output_dir, 'snapshot_profile_animation.mp4'))
+        print(f'[INFO] Saved animation to {os.path.join(output_dir, "snapshot_profile_animation.mp4")}')
+    print(f'[INFO] Total {time.time() - t0:.1f} s')
 
 
 if __name__ == '__main__':
