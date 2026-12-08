@@ -13,9 +13,11 @@ analyze_polarity.py が書いた polarity_results.csv だけを読み、まと�
 出力（<解析フォルダ>/maps_rho0.50/ のように閾値ごとのフォルダ）
   type_maps/type_map_<対象>_depthXXm.png/.pdf
       パターン（岩片・空洞 x 上端の深さ）ごとの図。左が上面、右が底面。
-      横軸 幅 w、縦軸 高さ h、色 Type（1 赤、2 青、3 灰）。破線は w = 2 r_F（フレネル帯の直径）。
+      横軸 幅 w、縦軸 高さ h、色 Type（1 赤、2 青、3 灰）。
+      破線は w = r_F, 2 r_F, 4 r_F（フレネル帯の直径 2 r_F の 0.5, 1, 2 倍）。線の名前は凡例ではなく線の横に書く。
+      底面の r_F は高さ h によって変わるので、底面の線は曲線（傾いた線）になる。
   score_maps/score_map_<対象>_depthXXm.png/.pdf          補助図 (a)
-      rho に期待される符号を掛けた値（+1 期待どおり、-1 逆）を連続的な色で示す。
+      rho に期待される符号を掛けた値（+1 期待どおり、-1 逆）を連続的な色で示す。フレネル帯の線は Type のマップと同じ。
       上面と底面のエコーが重なる Type 3 は灰色（該当がなければ凡例に出さない）、|rho| が閾値未満のマスには点を打つ。
       カラーバーには閾値 ±rho_min の線を引き、score >= rho_min が Type 1、<= -rho_min が Type 2、
       その間（|score| < rho_min）が Type 3 であることを示す。
@@ -63,6 +65,11 @@ TYPE_TEXT_COLOR = {1: TYPE_COLOR[1], 2: TYPE_COLOR[2], 3: "0.45"}   # 文字用�
 TARGET_NAME = {"rock": "Rock", "void": "Void"}
 DEPTH_MARKER = {1.0: "o", 2.0: "s", 4.0: "^"}
 FRESNEL_PE = [patheffects.withStroke(linewidth=3.2, foreground="w")]
+FRESNEL_TEXT_PE = [patheffects.withStroke(linewidth=3.5, foreground="w")]
+FRESNEL_MULTIPLES = (0.5, 1.0, 2.0)                       # w / 2 r_F
+FRESNEL_LABEL = {0.5: "$w = r_{\\rm F}$", 1.0: "$w = 2r_{\\rm F}$", 2.0: "$w = 4r_{\\rm F}$"}
+FRESNEL_LABEL_FRAC = {0.5: 0.80, 1.0: 0.62, 2.0: 0.44}   # 名前を置く高さ（縦軸の範囲に対する割合）。互い違いにする
+FRESNEL_LABEL_OFFSET_PT = 11                              # 名前を線の左側にずらす量
 FIXED_TYPE3 = (pc.REASON_OVERLAP, pc.REASON_OUT_OF_RANGE, pc.REASON_NO_SIGNAL)
 
 
@@ -70,7 +77,7 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("analysis_dir", nargs="?", type=Path, default=CAMPAIGN_DIR / "analysis" / ANALYSIS_NAME)
     p.add_argument("--rho-min", type=float, default=RHO_MIN)
-    p.add_argument("--no-fresnel", action="store_true", help="w = 2 r_F の線を描かない")
+    p.add_argument("--no-fresnel", action="store_true", help="w = r_F, 2 r_F, 4 r_F の線を描かない")
     p.add_argument("--formats", nargs="+", default=["png", "pdf"])
     return p.parse_args(argv)
 
@@ -154,21 +161,48 @@ def grid_of(rows: List[Dict], key: str):
     return ws, hs, out
 
 
-def fresnel_lines(ax, face: str, rows: List[Dict], consts: Dict, target: str, depth: float, hs_edges):
-    pe = FRESNEL_PE
+def fresnel_diameter(face: str, h: np.ndarray, consts: Dict, target: str, depth: float) -> np.ndarray:
+    """フレネル帯の直径 2 r_F（原稿 2.3 節の式）。上面は h によらず一定、底面は h とともに大きくなる"""
     if face == "top":
-        x0 = rows[0]["fresnel_diameter_m"] if rows else None
-        x0 = pc.fresnel_diameter_top(antenna_height_m=consts["antenna_height_m"], depth_top_m=depth,
-                                     eps_background=consts["eps_background"],
-                                     wavelength_m=consts["wavelength_m"]) if x0 is None else x0
-        ax.plot([x0, x0], [hs_edges[0], hs_edges[-1]], color="k", ls="--", lw=1.5, path_effects=pe)
-    else:
-        h = np.linspace(hs_edges[0], hs_edges[-1], 200)
-        w = pc.fresnel_diameter_bottom(h, antenna_height_m=consts["antenna_height_m"], depth_top_m=depth,
-                                       eps_background=consts["eps_background"],
-                                       eps_target=consts["eps_target"][target],
-                                       wavelength_m=consts["wavelength_m"])
-        ax.plot(w, h, color="k", ls="--", lw=1.5, path_effects=pe)
+        d2 = pc.fresnel_diameter_top(antenna_height_m=consts["antenna_height_m"], depth_top_m=depth,
+                                     eps_background=consts["eps_background"], wavelength_m=consts["wavelength_m"])
+        return np.full_like(h, d2, dtype=float)
+    return pc.fresnel_diameter_bottom(h, antenna_height_m=consts["antenna_height_m"], depth_top_m=depth,
+                                      eps_background=consts["eps_background"],
+                                      eps_target=consts["eps_target"][target],
+                                      wavelength_m=consts["wavelength_m"])
+
+
+def fresnel_lines(ax, face: str, consts: Dict, target: str, depth: float, we, he) -> None:
+    """w = r_F, 2 r_F, 4 r_F の破線と、その名前（線の左側、線の傾きに合わせて回す）。
+    文字の向きは画面上の傾きで決まるので、図の配置（tight_layout など）を決めた後に呼ぶ"""
+    h = np.linspace(he[0], he[-1], 400)
+    d2 = fresnel_diameter(face, h, consts, target, depth)
+    for k in FRESNEL_MULTIPLES:
+        w = k * d2
+        m = (w >= we[0]) & (w <= we[-1])
+        if not m.any():
+            continue
+        ax.plot(w[m], h[m], color="k", ls="--", lw=1.5, path_effects=FRESNEL_PE)
+        # 名前の位置: 縦軸の FRESNEL_LABEL_FRAC の高さ。そこで線が図の外なら、図の中にある部分の中央
+        hy = he[0] + FRESNEL_LABEL_FRAC[k] * (he[-1] - he[0])
+        i = int(np.argmin(np.abs(h - hy)))
+        if not m[i]:
+            idx = np.flatnonzero(m)
+            i = int(idx[idx.size // 2])
+        j0, j1 = max(i - 5, 0), min(i + 5, h.size - 1)
+        p0 = ax.transData.transform((w[j0], h[j0]))
+        p1 = ax.transData.transform((w[j1], h[j1]))
+        ang = float(np.degrees(np.arctan2(p1[1] - p0[1], p1[0] - p0[0])))
+        if ang > 90:
+            ang -= 180
+        elif ang < -90:
+            ang += 180
+        th = np.radians(ang)
+        off = FRESNEL_LABEL_OFFSET_PT
+        ax.annotate(FRESNEL_LABEL[k], xy=(w[i], h[i]), xytext=(-off * np.sin(th), off * np.cos(th)),
+                    textcoords="offset points", rotation=ang, rotation_mode="anchor",
+                    ha="center", va="center", path_effects=FRESNEL_TEXT_PE, zorder=5)
 
 
 # -----------------------------------------------------------------------------
@@ -182,8 +216,6 @@ def type_map(rows, target, depth, consts, out: Path, fresnel: bool, formats, rho
     for ax, f in zip(axes, FACES):
         ax.pcolormesh(we, he, np.ma.masked_invalid(g[f]), cmap=cmap, norm=norm,
                       edgecolors="w", linewidth=0.4)
-        if fresnel:
-            fresnel_lines(ax, f, [r for r in rows if r["face"] == f], consts, target, depth, he)
         ax.set_xlim(we[0], we[-1])
         ax.set_ylim(he[0], he[-1])
         ax.set_xlabel("Width w (m)")
@@ -195,9 +227,10 @@ def type_map(rows, target, depth, consts, out: Path, fresnel: bool, formats, rho
                 ax.text(ws[j], hs[i], "n/a", ha="center", va="center", color="0.4")
     axes[0].set_ylabel("Height h (m)")
     handles = [Patch(color=TYPE_COLOR[k], label=TYPE_NAME[k]) for k in (1, 2, 3)]
-    if fresnel:
-        handles.append(Line2D([], [], color="k", ls="--", lw=1.5, label="$w = 2r_{\\rm F}$"))
     fig.tight_layout(rect=(0, 0.55 / fig.get_figheight(), 1, 1))
+    if fresnel:                                  # 配置を決めた後に描く（文字の向きのため）
+        for ax, f in zip(axes, FACES):
+            fresnel_lines(ax, f, consts, target, depth, we, he)
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False,
                bbox_to_anchor=(0.5, 0.0))
     save(fig, out, formats)
@@ -226,8 +259,6 @@ def score_map(rows, target, depth, consts, out: Path, fresnel: bool, formats, rh
         ii, jj = np.nonzero(np.isnan(g[f]) & (fx[f] != 1.0))
         for i, j in zip(ii, jj):
             ax.text(ws[j], hs[i], "n/a", ha="center", va="center", color="w")
-        if fresnel:
-            fresnel_lines(ax, f, [r for r in rows if r["face"] == f], consts, target, depth, he)
         ax.set_xlim(we[0], we[-1])
         ax.set_ylim(he[0], he[-1])
         ax.set_xlabel("Width w (m)")
@@ -238,12 +269,13 @@ def score_map(rows, target, depth, consts, out: Path, fresnel: bool, formats, rh
     cb = fig.colorbar(pm, cax=cax)
     cb.set_label("Agreement score")
     type_colorbar(cb, rho_min)
+    if fresnel:                                  # 配置は subplots_adjust で決まっている
+        for ax, f in zip(axes, FACES):
+            fresnel_lines(ax, f, consts, target, depth, we, he)
     handles = []
     if any(r["fixed3"] == 1.0 for r in rows):
         handles.append(Patch(color="#9a9a9a", label="Overlap (Type 3)"))
     handles.append(Line2D([], [], color="k", marker=".", ls="", label=f"$|\\rho|$ < {rho_min:g}"))
-    if fresnel:
-        handles.append(Line2D([], [], color="k", ls="--", lw=1.5, label="$w = 2r_{\\rm F}$"))
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False,
                bbox_to_anchor=(0.47, 0.0))
     save(fig, out, formats)

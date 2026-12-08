@@ -57,7 +57,7 @@ ncc_v02/
 │   ├── rock/depth02m/H1.250m/rock_depth02m_H1.250m_W0.400m.png など   深さ > 高さ > 幅の違うケース
 │   └── slab/rock/slab_rock_depth02m_H0.500m.png など
 └── maps_rho0.50/              段階 2 の図（閾値ごとのフォルダ）
-    ├── type_maps/type_map_rock_depth02m.png/.pdf など    まとめ図（横軸 幅、縦軸 高さ、色 Type、破線 w = 2r_F）
+    ├── type_maps/type_map_rock_depth02m.png/.pdf など    まとめ図（横軸 幅、縦軸 高さ、色 Type、破線 w = r_F, 2r_F, 4r_F）
     ├── score_maps/score_map_rock_depth02m.png/.pdf など  補助図 (a)：ρ × 期待される符号（+1 期待どおり、−1 逆）
     ├── fresnel_normalized/fresnel_normalized_rock.png/.pdf など  補助図 (b)：横軸 w / 2r_F、深さを並べて比較
     └── type_counts.csv        パターン・面ごとの Type 1/2/3 の件数
@@ -90,6 +90,14 @@ ncc_v02/
 * 時間窓（τ ± T_w）が重なるだけなら判定する。csv の `windows_overlap` は記録として残す。
 * ncc_v01 は時間窓の重なり（τ_bottom − τ_top < 2T_w = 3 ns）で Type 3 としていた。
   岩片 h = 0.125 m と空洞 h = 0.3 m（差は約 2.0 ns）は、ncc_v01 では Type 3、ncc_v02 では判定する。
+
+### フレネル帯の線（type_maps、score_maps）
+
+* 破線は w = r_F、2r_F、4r_F（フレネル帯の直径 2r_F の 0.5、1、2 倍）。深さ 1、2、4 m の全ての図に引く。
+* 線の名前は凡例に載せず、線の左側に線の傾きに合わせて書く。名前の高さは線ごとに変えている
+  （縦軸の範囲の 80%、62%、44%。`FRESNEL_LABEL_FRAC`）。その高さで線が図の外にあるときは、図の中にある部分の中央に書く。
+* 底面の r_F は高さ h とともに大きくなるので、底面の線は右に傾く。上面の線は縦の直線。
+* `--no-fresnel` で線を描かない。
 
 ### 一致度の図（score_maps）
 
