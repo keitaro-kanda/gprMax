@@ -13,8 +13,7 @@
         左：スナップショット。測線（x 方向の中心、拡大時は拡大範囲の中心）を黒の点線で示す。
         右：測線上の規格化 Ez（横軸）と Y（縦軸、左と共通）。背景に測線上の媒質を左と同じ色で塗る。
             スナップショットの色の範囲は固定。右パネルの横軸の範囲 ±L は、表示している範囲の |Ez| の
-            最大値に合わせて 1-2-5 の階段（1, 0.5, 0.2, 0.1, 0.05, ...）で変える。L はパネルの上に
-            「Range: ±L」と書き、L が変わってから 1 秒間は red の太字にする。
+            最大値に合わせて 1-2-5 の階段（1, 0.5, 0.2, 0.1, 0.05, ...）で変える。L は横軸の目盛りで読む。
 
 地形の表示
     材料を「空気 / レゴリス / 氷層 / 岩石」の 4 種類に分けて塗り、その境界だけを線で描く。
@@ -77,7 +76,6 @@ PROFILE_SIZE = '35%'           # 右パネルの幅（スナップショット�
 PROFILE_LEVELS = sorted(m * 10.0 ** e for e in range(-3, 3) for m in (1, 2, 5))   # 下限 0.001（ノイズまで拡大しない）
 PROFILE_FILL = 0.9             # 表示範囲の中の |Ez| の最大値が、L の 90% 以下になる最小の L を選ぶ
 PROFILE_HOLD = FPS             # 先の HOLD フレーム（1 秒）の最大値で L を決める（細かく上下しないように）
-PROFILE_MARK = FPS             # L が変わってから MARK フレーム（1 秒）は、範囲の表示を red の太字にする
 
 CATEGORIES = ('air', 'regolith', 'ice', 'rock')
 CATEGORY_COLORS = ('white', '0.70', '0.50', '0.15')
@@ -231,17 +229,14 @@ def make_figure(cfg, with_profile):
 
 
 def draw_frame(parts, grid, sext, title, path, profile=None):
-    """1 フレームを描いて PNG に保存する。profile = (測線上の Ez, 横軸の範囲 L, 範囲を強調するか)"""
+    """1 フレームを描いて PNG に保存する。profile = (測線上の Ez, 横軸の範囲 L)"""
     parts['ez_im'].set_data(grid)
     parts['ez_im'].set_extent(sext)
     if profile is not None:
-        col, level, mark = profile
-        pax = parts['pax']
+        col, level = profile
         parts['line'].set_xdata(col)
-        pax.set_xlim(-level, level)
-        pax.set_xticks([-level, 0.0, level])
-        pax.set_title(f'Range: ±{level:g}', color='r' if mark else 'k',
-                      fontweight='bold' if mark else 'normal')
+        parts['pax'].set_xlim(-level, level)
+        parts['pax'].set_xticks([-level, 0.0, level])
         parts['fig'].suptitle(title)
     else:
         parts['ax'].set_title(title)
@@ -249,19 +244,12 @@ def draw_frame(parts, grid, sext, title, path, profile=None):
 
 
 def profile_levels(peaks):
-    """フレームごとの横軸の範囲 L と、範囲を強調するか（L が変わってから PROFILE_MARK フレーム）。
+    """フレームごとの横軸の範囲 L。
     L は、そのフレームから先 PROFILE_HOLD フレームの最大値を PROFILE_FILL で割った値以上の、最小の段。
     先の最大値で決めるので、線が枠からはみ出さず、段が細かく上下しない。"""
     peaks = np.asarray(peaks, float)
-    levels, marks, last = [], [], -10 ** 9
-    for i in range(peaks.size):
-        need = peaks[i:i + PROFILE_HOLD].max() / PROFILE_FILL
-        lv = next((v for v in PROFILE_LEVELS if v >= need), PROFILE_LEVELS[-1])
-        if levels and lv != levels[-1]:
-            last = i
-        levels.append(lv)
-        marks.append(i - last < PROFILE_MARK)
-    return levels, marks
+    return [next((v for v in PROFILE_LEVELS if v >= peaks[i:i + PROFILE_HOLD].max() / PROFILE_FILL),
+                 PROFILE_LEVELS[-1]) for i in range(peaks.size)]
 
 
 # =============================================================================
@@ -298,8 +286,8 @@ def _peak(i):
 
 
 def _render(task):
-    """i 番目のスナップショットを読み、図を描く。task = (i, L, 強調するか)"""
-    i, level, mark = task
+    """i 番目のスナップショットを読み、図を描く。task = (i, 横軸の範囲 L)"""
+    i, level = task
     cfg = _W['cfg']
     grid, sext, col, _ = _load(i)
     title = f'Time = {snap_number(cfg["snap_paths"][i]) * cfg["dt_ns"]:.3f} ns'
@@ -307,7 +295,7 @@ def _render(task):
     draw_frame(_W['plain'], grid, sext, title, os.path.join(cfg['frame_dir'], name))
     if _W['profile'] is not None:
         draw_frame(_W['profile'], grid, sext, title, os.path.join(cfg['profile_dir'], name),
-                   (col, level, mark))
+                   (col, level))
     return i
 
 
@@ -467,14 +455,14 @@ def main():
     if pool is None:
         _init_worker(cfg)
     try:
-        levels, marks = [None] * n, [False] * n
+        levels = [None] * n
         if do_profile:                           # 横軸の範囲を決めるため、先に測線上の最大値だけを読む
             peaks = list(pool.imap(_peak, range(n)) if pool else map(_peak, range(n)))
-            levels, marks = profile_levels(peaks)
+            levels = profile_levels(peaks)
             steps = [i for i in range(n) if i == 0 or levels[i] != levels[i - 1]]
             print('[INFO] Profile range: ' + ' -> '.join(
                 f'±{levels[i]:g} ({snap_number(snap_paths[i]) * dt_ns:.1f} ns)' for i in steps))
-        tasks = list(zip(range(n), levels, marks))
+        tasks = list(zip(range(n), levels))
         for k, _ in enumerate(pool.imap_unordered(_render, tasks) if pool else map(_render, tasks), start=1):
             print(f'[INFO] Saved frame {k}/{n}')
     finally:
