@@ -149,10 +149,10 @@ def to_grid(coords, vals):
     return grid, xs, ys, (dx, dy)
 
 
-def extent_cm(xs, ys, d):
-    """セルの外縁までの範囲 [cm]（imshow の extent）。"""
-    return [100 * (xs.min() - d[0] / 2), 100 * (xs.max() + d[0] / 2),
-            100 * (ys.min() - d[1] / 2), 100 * (ys.max() + d[1] / 2)]
+def extent_m(xs, ys, d):
+    """セルの外縁までの範囲 [m]（imshow の extent）。"""
+    return [xs.min() - d[0] / 2, xs.max() + d[0] / 2,
+            ys.min() - d[1] / 2, ys.max() + d[1] / 2]
 
 
 def snap_number(path):
@@ -277,22 +277,22 @@ def main():
         width = FIG_HEIGHT_IN * (x_max - x_min) / (y_max - y_min)
     fig, ax = plt.subplots(figsize=(width + 1.5, FIG_HEIGHT_IN), dpi=120)
     ax.set_aspect('equal', 'box')
-    ax.set_xlabel('X [cm]')
-    ax.set_ylabel('Y [cm]')
+    ax.set_xlabel('X [m]')
+    ax.set_ylabel('Y [m]')
 
-    gext = extent_cm(gxs, gys, gd)
+    gext = extent_m(gxs, gys, gd)
     ax.imshow(geom_grid, extent=gext, origin='lower', cmap=ListedColormap(CATEGORY_COLORS),
               norm=BoundaryNorm(np.arange(-0.5, len(CATEGORIES)), len(CATEGORIES)),
               interpolation='nearest', zorder=0)
-    ax.contour(100 * gxs, 100 * gys, geom_grid, levels=[0.5, 1.5, 2.5],
+    ax.contour(gxs, gys, geom_grid, levels=[0.5, 1.5, 2.5],
                colors='k', linewidths=0.8, zorder=1)
 
     vmin, vmax = -vrange, vrange
-    ez_im = ax.imshow(ez0, extent=extent_cm(sxs, sys_, sd), origin='lower', cmap='seismic',
+    ez_im = ax.imshow(ez0, extent=extent_m(sxs, sys_, sd), origin='lower', cmap='seismic',
                       vmin=vmin, vmax=vmax, alpha=0.6, interpolation='nearest', zorder=2)
     if do_zoom:
-        ax.set_xlim(100 * x_min, 100 * x_max)
-        ax.set_ylim(100 * y_min, 100 * y_max)
+        ax.set_xlim(x_min, x_max)
+        ax.set_ylim(y_min, y_max)
     cax = axgrid1.make_axes_locatable(ax).append_axes('right', size='3%', pad=0.1)
     cbar = plt.colorbar(ez_im, cax=cax, ticks=[vmin, 0.0, vmax])
     cbar.ax.yaxis.set_major_formatter(FormatStrFormatter('%.2f'))
