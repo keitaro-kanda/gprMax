@@ -21,6 +21,11 @@ analyze_polarity.py が書いた polarity_results.csv だけを読み、まと�
       上面と底面のエコーが重なる Type 3 は灰色（該当がなければ凡例に出さない）、|rho| が閾値未満のマスには点を打つ。
       カラーバーには閾値 ±rho_min の線を引き、score >= rho_min が Type 1、<= -rho_min が Type 2、
       その間（|score| < rho_min）が Type 3 であることを示す。
+  score_lines/score_lines_<対象>_depthXXm.png/.pdf        補助図 (c)
+      一致度を一度に読むための図。左が上面、右が底面。横軸 幅 w（計算した幅）、縦軸 一致度、
+      色 高さ h（viridis、右のカラーバー）。同じ高さの点を線でつなぐ。
+      一致度 = ±rho_min に横線を引き、その間（Type 3）を薄い灰色で塗る。
+      上面と底面のエコーが重なる Type 3（一致度を計算していない）は描かない。
   fresnel_normalized/fresnel_normalized_<対象>.png/.pdf    補助図 (b)
       横軸 w / 2 r_F。深さ 1, 2, 4 m で共通の高さについて、深さを並べて比べる。
   type_counts.csv   パターン・面ごとの Type 1/2/3 の件数
@@ -300,6 +305,51 @@ def type_colorbar(cb, rho_min: float) -> None:
         lab.set_color(TYPE_TEXT_COLOR[k])
 
 
+def score_lines(rows, target, depth, out: Path, formats, rho_min, transmitted):
+    """横軸 幅、縦軸 一致度、色 高さ。同じ高さの点を線でつなぐ（左 上面、右 底面）"""
+    ws = np.array(sorted({r["width_m"] for r in rows}))
+    hs = np.array(sorted({r["height_m"] for r in rows}))
+    # 高さごとの色（viridis を高さの数で等分。高さの間隔が不均一でも色の差を等しくする）
+    colors = plt.get_cmap("viridis")(np.linspace(0, 1, hs.size)) if hs.size > 1 else plt.get_cmap("viridis")([0.5])
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6.0), sharey=True)
+    fig.subplots_adjust(left=0.08, right=0.77, bottom=0.2, top=0.92, wspace=0.06)
+    for ax, f in zip(axes, FACES):
+        ax.axhspan(-rho_min, rho_min, color="0.9", lw=0, zorder=0)
+        for v in (-rho_min, rho_min):
+            ax.axhline(v, color="k", lw=1.0, zorder=1)
+        for h, c in zip(hs, colors):
+            sel = sorted((r for r in rows if r["face"] == f and np.isclose(r["height_m"], h)
+                          and r["type_reason"] not in FIXED_TYPE3 and r["rho_best"] is not None),
+                         key=lambda r: r["width_m"])
+            if not sel:
+                continue
+            x = [r["width_m"] for r in sel]
+            y = [(1.0 if r["expected_polarity"] == transmitted else -1.0) * r["rho_best"] for r in sel]
+            ax.plot(x, y, "-o", color=c, lw=1.2, ms=5, zorder=2)
+        pad = 0.5 * (ws[1] - ws[0]) if ws.size > 1 else 0.1
+        ax.set_xlim(ws[0] - pad, ws[-1] + pad)
+        ax.set_xticks(ws)
+        ax.set_xticklabels([fmt_size(v) for v in ws], rotation=90)
+        ax.minorticks_off()
+        ax.set_ylim(-1.05, 1.05)
+        ax.set_xlabel("Width w (m)")
+        ax.set_title(f"{TARGET_NAME[target]} {f}, d = {depth:g} m")
+    axes[0].set_ylabel("Agreement score")
+    # Type の名前（右パネルの右の外）
+    tr = axes[1].get_yaxis_transform()
+    for y, k in (((1 + rho_min) / 2, 1), (0.0, 3), (-(1 + rho_min) / 2, 2)):
+        axes[1].text(1.02, y, TYPE_NAME[k], transform=tr, color=TYPE_TEXT_COLOR[k], va="center", ha="left")
+    # 高さのカラーバー（高さごとに 1 色。目盛りは計算した高さ）
+    cax = fig.add_axes([0.88, 0.2, 0.015, 0.72])
+    cmap = ListedColormap(colors)
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=BoundaryNorm(np.arange(hs.size + 1) - 0.5, hs.size))
+    cb = fig.colorbar(sm, cax=cax, ticks=np.arange(hs.size))
+    cb.ax.set_yticklabels([fmt_size(v) for v in hs])
+    cb.ax.minorticks_off()
+    cb.set_label("Height h (m)")
+    save(fig, out, formats)
+
+
 def fresnel_normalized(rows_t, target, out: Path, formats, rho_min):
     """深さ 1, 2, 4 m で共通の高さについて、横軸 w / 2 r_F で比べる"""
     depths = sorted({r["depth_m"] for r in rows_t})
@@ -373,6 +423,7 @@ def main(argv=None) -> int:
                  a.formats, a.rho_min)
         score_map(sel, tg, dm, consts, out / "score_maps" / f"score_map_{tag}", not a.no_fresnel,
                   a.formats, a.rho_min, transmitted)
+        score_lines(sel, tg, dm, out / "score_lines" / f"score_lines_{tag}", a.formats, a.rho_min, transmitted)
         for f in FACES:
             ty = [r["type_new"] for r in sel if r["face"] == f]
             rs = [r["reason_new"] for r in sel if r["face"] == f]

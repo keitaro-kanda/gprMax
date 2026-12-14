@@ -60,6 +60,7 @@ ncc_v02/
     ├── type_maps/type_map_rock_depth02m.png/.pdf など    まとめ図（横軸 幅、縦軸 高さ、色 Type、破線 w = r_F, 2r_F, 4r_F）
     ├── score_maps/score_map_rock_depth02m.png/.pdf など  補助図 (a)：ρ × 期待される符号（+1 期待どおり、−1 逆）
     ├── fresnel_normalized/fresnel_normalized_rock.png/.pdf など  補助図 (b)：横軸 w / 2r_F、深さを並べて比較
+    ├── score_lines/score_lines_rock_depth02m.png/.pdf など  補助図 (c)：横軸 幅、縦軸 一致度、色 高さ（同じ高さを線でつなぐ）
     └── type_counts.csv        パターン・面ごとの Type 1/2/3 の件数
 ```
 
@@ -90,6 +91,14 @@ ncc_v02/
 * 時間窓（τ ± T_w）が重なるだけなら判定する。csv の `windows_overlap` は記録として残す。
 * ncc_v01 は時間窓の重なり（τ_bottom − τ_top < 2T_w = 3 ns）で Type 3 としていた。
   岩片 h = 0.125 m と空洞 h = 0.3 m（差は約 2.0 ns）は、ncc_v01 では Type 3、ncc_v02 では判定する。
+
+### 一致度の折れ線図（score_lines）
+
+* 一致度を一度に読むための図。パターン（岩片・空洞 × 深さ）ごとに 1 枚、左が上面、右が底面。
+* 横軸は計算した幅 w、縦軸は一致度（−1〜1）。同じ高さの点を線とマーカーでつなぎ、高さを色（viridis）で示す。
+  カラーバーは高さごとに 1 色で、目盛りは計算した高さ。
+* 一致度 = ±`--rho-min` に横線を引き、その間（Type 3）を薄い灰色で塗る。右パネルの右に Type の名前を書く。
+* 上面と底面のエコーが重なる Type 3（一致度を計算していない）は描かない。
 
 ### フレネル帯の線（type_maps、score_maps）
 
