@@ -14,7 +14,7 @@ analyze_polarity.py  --  段階 1: 極性判定
   analysis_settings.json  判定の設定、delta_t、送信波形の切り出し範囲など（原稿に書く値の控え）
   traces.npz              背景を除いた全ケースの波形 x(t) と送信波形 s(t)
   figs/transmitted_waveform.png   送信波形、切り出し範囲、自己相関と t' の範囲
-  figs/transmitted_spectrum.png   送信波形（V/m）と振幅スペクトル（dB）、ピーク周波数と半値の帯域
+  figs/transmitted_spectrum.png   送信波形（V/m）と振幅スペクトル（dB）、ピーク周波数
   ascan/...                       ケースごとの A-scan と判定の図（パスは ascan_path() を参照）
       rock、void : ascan/rock/depth02m/H1.250m/rock_depth02m_H1.250m_W0.400m.png
       slab       : ascan/slab/rock/slab_rock_depth02m_H0.500m.png
@@ -236,8 +236,8 @@ def transmitted_spectrum(ref: pc.Trace) -> Dict:
 
 
 def plot_transmitted_spectrum(tpl: pc.Template, ref: pc.Trace, sp: Dict, out: Path) -> None:
-    """左: 送信波形（自由空間、V/m）、s(t)、主ピーク。右: 振幅スペクトル（最大値を 0 dB）と半値の帯域。
-    パネルのタイトルは付けない"""
+    """左: 送信波形（自由空間、V/m）、s(t)、主ピーク。右: 振幅スペクトル（最大値を 0 dB）とピーク周波数。
+    両パネルにグリッド線。パネルのタイトルは付けない（半値の帯域は analysis_settings.json に記録）"""
     plt = _mpl()
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(13, 5))
     t0 = tpl.peak_time_s * 1e9
@@ -249,22 +249,19 @@ def plot_transmitted_spectrum(tpl: pc.Template, ref: pc.Trace, sp: Dict, out: Pa
     a1.set_xlim(t0 - 4, t0 + 6)
     a1.set_xlabel("Time (ns)")
     a1.set_ylabel("Amplitude (V/m)")
+    a1.grid(True)
     a1.legend(loc="upper right", frameon=False)
 
     m = sp["f"] <= SPEC_FMAX_HZ
     db = 20 * np.log10(np.maximum(sp["amp"][m], 1e-12))
     a2.plot(sp["f"][m] * 1e-6, db, color="k", lw=1.5)
-    # 半値の帯域: -6.02 dB の高さに横線（縦線にすると注記と重なることがあるため）
-    a2.plot([sp["half_lo_hz"] * 1e-6, sp["half_hi_hz"] * 1e-6], [-6.02, -6.02], color="r", lw=1.5,
-            marker="|", ms=14, mew=1.5, label="Half amplitude")
-    a2.text(0.5, 0.04, f"Peak: {sp['peak_hz']*1e-6:.0f} MHz\n"
-            f"Half: {sp['half_lo_hz']*1e-6:.0f}–{sp['half_hi_hz']*1e-6:.0f} MHz",
+    a2.text(0.5, 0.04, f"Peak: {sp['peak_hz']*1e-6:.0f} MHz",
             transform=a2.transAxes, ha="center", va="bottom")
     a2.set_xlim(0, SPEC_FMAX_HZ * 1e-6)
     a2.set_ylim(SPEC_DB_MIN, 3)
     a2.set_xlabel("Frequency (MHz)")
     a2.set_ylabel("Amplitude (dB)")
-    a2.legend(loc="upper right", frameon=False)
+    a2.grid(True)
     fig.tight_layout()
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=150)
