@@ -60,7 +60,6 @@ ncc_v02/
     ├── type_maps/type_map_rock_depth02m.png/.pdf など    まとめ図（横軸 幅、縦軸 高さ、色 Type、破線 w = r_F, 2r_F, 4r_F）
     ├── score_maps/score_map_rock_depth02m.png/.pdf など  補助図 (a)：ρ × 期待される符号（+1 期待どおり、−1 逆）
     ├── fresnel_normalized/fresnel_normalized_rock.png/.pdf など  補助図 (b)：横軸 w / 2r_F、深さを並べて比較
-    ├── score_lines/score_lines_rock_depth02m.png/.pdf など  補助図 (c)：横軸 幅、縦軸 一致度、色 高さ（同じ高さを線でつなぐ）
     └── type_counts.csv        パターン・面ごとの Type 1/2/3 の件数
 ```
 
@@ -91,14 +90,6 @@ ncc_v02/
 * 時間窓（τ ± T_w）が重なるだけなら判定する。csv の `windows_overlap` は記録として残す。
 * ncc_v01 は時間窓の重なり（τ_bottom − τ_top < 2T_w = 3 ns）で Type 3 としていた。
   岩片 h = 0.125 m と空洞 h = 0.3 m（差は約 2.0 ns）は、ncc_v01 では Type 3、ncc_v02 では判定する。
-
-### 一致度の折れ線図（score_lines）
-
-* 一致度を一度に読むための図。パターン（岩片・空洞 × 深さ）ごとに 1 枚、左が上面、右が底面。
-* 横軸は計算した幅 w、縦軸は一致度（−1〜1）。同じ高さの点を線とマーカーでつなぎ、高さを色（viridis）で示す。
-  カラーバーは高さごとに 1 色で、目盛りは計算した高さ。
-* 一致度 = ±`--rho-min` に横線を引き、その間（Type 3）を薄い灰色で塗る。右パネルの右に Type の名前を書く。
-* 上面と底面のエコーが重なる Type 3（一致度を計算していない）は描かない。
 
 ### フレネル帯の線（type_maps、score_maps）
 
@@ -175,3 +166,28 @@ python plot_model_geometry.py /Volumes/.../polarity_v01 --cases rock_depth02m_H1
 | 目盛り、凡例、図中の文字 | 14 |
 
 文字が大きいので、タイトルと凡例には最低限の情報（線の意味や名称）だけを書く。
+
+## エコーの重なりの検証（4 章）: `echo_overlap_test.py`
+
+底面のエコー R_B に角のエコー R_C（R_CL + R_CR をまとめたもの）が重なった合成波形
+y(t) = s(t − τ) + a·s(t − τ − Δt) を、2.5 節と同じ方法（`polarity_core.ncc_face` と同じ式）で判定する。
+a > 0 は同じ極性、a < 0 は逆の極性。R_B の期待される極性は送信波形と同じ（N-P-N）とする。
+送信波形と判定の設定（T_w、t′ の範囲、閾値）は解析フォルダの `traces.npz` と `analysis_settings.json` から読む。
+
+```bash
+python echo_overlap_test.py .../analysis/ncc_v02            # 数秒
+python echo_overlap_test.py .../analysis/ncc_v02 --example-a 1.5 -1.5 --example-dt 0.3 1.2
+```
+
+オプション: `--dt-max 3 --dt-step 0.01`（ns）、`--a-max 2 --a-step 0.01`、`--example-dt`、`--example-a`、
+`--check 200`（無作為に選んだ組で `ncc_face` / `classify` を直接呼んで照合する）、`--out`、`--formats`。
+
+出力（`<解析フォルダ>/overlap_test/`）
+
+| ファイル | 内容 |
+|---|---|
+| `overlap_map.png/.pdf` | 横軸 Δt、縦軸 a、色 一致度。黒の実線は一致度 = ±0.5（Type の境界） |
+| `overlap_examples.png/.pdf` | 合成波形の例（行 a、列 Δt）。灰色の帯は時間窓 τ ± T_w |
+| `overlap_results.csv` | Δt、a ごとの ρ、t′ − τ、τ での ρ、一致度、極性、Type |
+| `overlap_threshold.csv` | Δt ごとに、Type 2 になる最小の \|a\|（同じ極性 / 逆の極性） |
+| `overlap_settings.json` | 設定、ncc_face との照合結果、要約 |

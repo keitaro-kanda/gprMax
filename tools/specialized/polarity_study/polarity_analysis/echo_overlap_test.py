@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""
+echo_overlap_test.py  --  エコーの重なりによる極性の変化の検証（4 章）
+=====================================================================
+
+底面のエコー R_B に、角のエコー R_C（R_CL + R_CR）が重なったときの合成波形を、
+原稿 2.5 節と同じ方法（polarity_core.ncc_face と同じ式）で判定する。
+
+    y(t) = s(t - tau) + a * s(t - tau - dt)
+
+  s(t)  送信波形（analyze_polarity.py が切り出したもの。traces.npz の template）
+  a     R_B に対する R_C の振幅比。a > 0 は同じ極性、a < 0 は逆の極性
+  dt    R_C の R_B に対する遅れ（>= 0）
+
+送受信点の間隔 0 m で反射体は左右対称なので、R_CL と R_CR は同時に届く。2 つをまとめて
+振幅比 a の 1 つの波として扱う。R_B の期待される極性は送信波形と同じ（Type 1 = N-P-N）とする。
+期待される極性が逆の場合（空洞の底面など）は全体の符号を反転するだけで、結論は同じ。
+
+判定は R_B の到達時刻 tau を基準にする（時間窓 tau +- T_w、|t' - tau| <= LAG_MAX、|rho| < RHO_MIN は Type 3）。
+T_w、LAG_MAX、RHO_MIN は analysis_settings.json の値を使う。
+
+    python echo_overlap_test.py [解析フォルダ] [--out DIR] [--dt-max 3] [--dt-step 0.01]
+                                [--a-max 2] [--a-step 0.01] [--example-dt 0.25 0.5 0.75 1.0 1.25 1.5]
+                                [--example-a 2 1 -1 -2] [--formats png pdf]
+
+解析フォルダ（traces.npz と analysis_settings.json があるフォルダ）の既定は
+analyze_polarity.py の CAMPAIGN_DIR / analysis / ANALYSIS_NAME。
+
+出力（既定は <解析フォルダ>/overlap_test/）
+  overlap_map.png/.pdf        横軸 dt、縦軸 a、色 一致度（rho x 期待される極性の符号）。
+                              黒の実線は一致度 = +-RHO_MIN（Type 1 / 3 / 2 の境界）
+  overlap_examples.png/.pdf   合成波形の例。行が a、列が dt。灰色の帯は時間窓 tau +- T_w
+  overlap_results.csv         dt、a ごとの rho、t' - tau、極性、Type
+  overlap_threshold.csv       dt ごとに、Type 2 になる最小の |a|（同じ極性 / 逆の極性）
+  overlap_settings.json       設定と要約
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import polarity_core as pc   # noqa: E402
+
+try:
+    from analyze_polarity import CAMPAIGN_DIR, ANALYSIS_NAME
+except Exception:                      # pragma: no cover
+    CAMPAIGN_DIR, ANALYSIS_NAME = Path("."), "ncc_v02"
+
+import figure_style  # noqa: E402
+figure_style.apply()
+import matplotlib.pyplot as plt        # noqa: E402
+from matplotlib.lines import Line2D    # noqa: E402
+from matplotlib.patches import Patch   # noqa: E402
+
+VERSION = "1.0.0"
+COLOR_RB = "dimgray"       # R_B（dark gray）
+COLOR_RC = "tab:blue"      # R_C（blue）
+COLOR_SUM = "tab:red"      # 合成波形（red）
+COLOR_WINDOW = "0.88"      # 時間窓（light gray）
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("analysis_dir", nargs="?", type=Path, default=CAMPAIGN_DIR / "analysis" / ANALYSIS_NAME)
+    p.add_argument("--out", type=Path, default=None, help="出力フォルダ（既定 <解析フォルダ>/overlap_test）")
+    p.add_argument("--dt-max", type=float, default=3.0, help="遅れ dt の最大 [ns]")
+    p.add_argument("--dt-step", type=float, default=0.01, help="遅れ dt の刻み [ns]")
+    p.add_argument("--a-max", type=float, default=2.0, help="振幅比 |a| の最大")
+    p.add_argument("--a-step", type=float, default=0.01, help="振幅比 a の刻み")
+    p.add_argument("--example-dt", type=float, nargs="+", default=[0.25, 0.5, 0.75, 1.0, 1.25, 1.5],
+                   help="波形の例の dt [ns]（列）")
+    p.add_argument("--example-a", type=float, nargs="+", default=[2.0, 1.0, -1.0, -2.0],
+                   help="波形の例の a（行）")
+    p.add_argument("--check", type=int, default=200,
+                   help="polarity_core.ncc_face と照合する (dt, a) の組の数（0 で照合しない）")
+    p.add_argument("--formats", nargs="+", default=["png", "pdf"])
+    return p.parse_args(argv)
+
+
+def hyphen(label: str) -> str:
+    """NPN -> N-P-N"""
+    return "-".join(label) if label else ""
+
+
+# =============================================================================
+# 入力
+# =============================================================================
+def load_inputs(analysis_dir: Path):
+    p_npz = analysis_dir / "traces.npz"
+    p_set = analysis_dir / "analysis_settings.json"
+    for p in (p_npz, p_set):
+        if not p.exists():
+            sys.exit(f"not found: {p}")
+    settings = json.loads(p_set.read_text(encoding="utf-8"))
+    d = np.load(p_npz)
+    s = np.asarray(d["template"], dtype=float)
+    t_rel = np.asarray(d["template_t_rel"], dtype=float)
+    dt = float(d["dt"])
+    k = int(np.argmin(np.abs(t_rel)))
+    tw = settings["transmitted_waveform"]
+    tpl = pc.Template(s=s, peak_index=k, dt=dt, peak_time_s=float(tw.get("peak_time_s", math.nan)),
+                      peak_amplitude=float(tw.get("peak_amplitude_v_per_m", math.nan)),
+                      distance_m=float(tw.get("distance_m", math.nan)),
+                      delta_t_s=float(d["delta_t"]), level=float(settings["method"]["template_level"]),
+                      polarity=str(tw["polarity"]), side_peaks=tw.get("side_peaks", {}))
+    m = settings["method"]
+    return tpl, float(m["t_w_s"]), float(m["lag_max_s"]), float(m["rho_min"]), settings
+
+
+# =============================================================================
+# 合成波形と判定
+# =============================================================================
+class Synth:
+    """tau を標本の上に置いた時間軸で、R_B と R_C の成分を作る"""
+
+    def __init__(self, tpl: pc.Template, t_w_s: float, lag_max_s: float, dt_max_s: float):
+        self.tpl = tpl
+        self.dt = tpl.dt
+        t_rel = tpl.t_rel
+        pre = -t_rel[0]
+        post = t_rel[-1]
+        margin = int(math.ceil((pre + t_w_s + lag_max_s) / self.dt)) + 20
+        self.i_tau = margin
+        n = self.i_tau + int(math.ceil((dt_max_s + post + t_w_s + lag_max_s) / self.dt)) + 20
+        self.t = np.arange(n) * self.dt
+        self.tau = self.i_tau * self.dt
+        self.t_w_s = t_w_s
+        self.lag_max_s = lag_max_s
+
+    def wave(self, delay_s: float) -> np.ndarray:
+        """s(t - tau - delay)。標本の間は線形補間、送信波形の範囲の外は 0"""
+        return np.interp(self.t - self.tau - delay_s, self.tpl.t_rel, self.tpl.s, left=0.0, right=0.0)
+
+    def window_and_lags(self):
+        """ncc_face と同じ窓と t' の標本"""
+        dt, tau = self.dt, self.tau
+        ia = int(math.ceil((tau - self.t_w_s) / dt - 1e-9))
+        ib = int(math.floor((tau + self.t_w_s) / dt + 1e-9))
+        c_lo = int(math.ceil((tau - self.lag_max_s) / dt - 1e-9))
+        c_hi = int(math.floor((tau + self.lag_max_s) / dt + 1e-9))
+        if c_lo > c_hi:
+            c_lo = c_hi = self.i_tau
+        return ia, ib, np.arange(c_lo, c_hi + 1)
+
+    def shifted_templates(self) -> np.ndarray:
+        """S[q, i] = s(t_i - t'_q)（窓の中の標本 i、t' の候補 q）。ncc_face の式と同じ添字"""
+        ia, ib, cs = self.window_and_lags()
+        L = self.tpl.s.size
+        i = np.arange(ia, ib + 1)
+        S = np.zeros((cs.size, i.size))
+        for q, c in enumerate(cs):
+            j = i - c + self.tpl.peak_index
+            ok = (j >= 0) & (j < L)
+            S[q, ok] = self.tpl.s[j[ok]]
+        return S
+
+
+def ncc_grid(syn: Synth, delays_s: np.ndarray, amps: np.ndarray):
+    """
+    全ての (dt, a) について、ncc_face と同じ rho を計算する。
+    y = c1 + a c2 は a について線形なので、相関とエネルギーを成分ごとに計算して組み合わせる。
+      分子  sum y s(t - t') = n1(t') + a n2(t')
+      窓のエネルギー  E_y = E11 + 2 a E12 + a^2 E22
+    返り値: rho_best, lag_best_s, rho_at_tau（いずれも [dt, a] の配列）
+    """
+    ia, ib, cs = syn.window_and_lags()
+    S = syn.shifted_templates()                    # [q, i]
+    es = syn.tpl.energy
+    c1 = syn.wave(0.0)[ia:ib + 1]
+    C2 = np.stack([syn.wave(d)[ia:ib + 1] for d in delays_s])     # [k, i]
+    n1 = S @ c1                                    # [q]
+    n2 = C2 @ S.T                                  # [k, q]
+    e11 = float(c1 @ c1)
+    e12 = C2 @ c1                                  # [k]
+    e22 = np.sum(C2 ** 2, axis=1)                  # [k]
+    A = amps[None, :]
+    ey = e11 + 2.0 * A * e12[:, None] + A ** 2 * e22[:, None]     # [k, j]
+    num = n1[None, None, :] + A[:, :, None] * n2[:, None, :]      # [k, j, q]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rho = num / np.sqrt(ey * es)[:, :, None]
+    rho = np.where((ey > 0)[:, :, None], rho, np.nan)
+    qb = np.argmax(np.abs(np.nan_to_num(rho, nan=0.0)), axis=2)   # ncc_face と同じく最初の最大
+    rho_best = np.take_along_axis(rho, qb[:, :, None], axis=2)[:, :, 0]
+    lag_best = cs[qb] * syn.dt - syn.tau
+    q0 = int(np.flatnonzero(cs == syn.i_tau)[0]) if np.any(cs == syn.i_tau) else int(np.argmin(np.abs(cs - syn.i_tau)))
+    rho_at_tau = rho[:, :, q0]
+    return rho_best, lag_best, rho_at_tau
+
+
+def classify_grid(rho_best: np.ndarray, rho_min: float, transmitted: str, expected: str):
+    """polarity_core.classify と同じ規則（重なり・範囲外は無い）"""
+    obs = np.where(rho_best > 0, transmitted, pc.flip_polarity(transmitted))
+    obs = np.where(np.isfinite(rho_best) & (rho_best != 0), obs, "")
+    typ = np.where(obs == expected, 1, 2)
+    typ = np.where(~np.isfinite(rho_best) | (np.abs(rho_best) < rho_min), 3, typ)
+    return obs, typ
+
+
+def check_against_core(syn: Synth, delays_s, amps, rho_best, lag_best, typ, rho_min, transmitted, expected, n, rng):
+    """無作為に選んだ (dt, a) で、合成波形を作って polarity_core.ncc_face / classify を直接呼び、照合する"""
+    if n <= 0:
+        return None
+    ks = rng.integers(0, delays_s.size, n)
+    js = rng.integers(0, amps.size, n)
+    max_drho = 0.0
+    n_bad = 0
+    for k, j in zip(ks, js):
+        y = syn.wave(0.0) + amps[j] * syn.wave(delays_s[k])
+        r = pc.ncc_face(y, syn.dt, syn.tpl, syn.tau, syn.t_w_s, syn.lag_max_s)
+        obs = pc.observed_polarity(r.rho_best, transmitted)
+        t_core, _ = pc.classify(rho_best=r.rho_best, observed=obs, expected=expected, overlap=False,
+                                out_of_range=r.out_of_range, rho_min=rho_min)
+        if np.isfinite(r.rho_best):
+            max_drho = max(max_drho, abs(r.rho_best - rho_best[k, j]))
+        same_lag = math.isclose(r.lag_best_s, lag_best[k, j], abs_tol=1e-15) if np.isfinite(r.lag_best_s) else True
+        if t_core != typ[k, j] or not same_lag:
+            n_bad += 1
+    return dict(n=int(n), max_abs_diff_rho=float(max_drho), n_mismatch_type_or_lag=int(n_bad))
+
+
+# =============================================================================
+# 図
+# =============================================================================
+def save(fig, base: Path, formats) -> None:
+    base.parent.mkdir(parents=True, exist_ok=True)
+    for ext in formats:
+        fig.savefig(base.with_suffix(f".{ext}"), dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+
+def edges(v: np.ndarray) -> np.ndarray:
+    d = np.diff(v)
+    return np.concatenate([[v[0] - d[0] / 2], v[:-1] + d / 2, [v[-1] + d[-1] / 2]])
+
+
+def plot_map(delays_ns, amps, score, rho_min, out: Path, formats):
+    fig, ax = plt.subplots(figsize=(8.5, 6.5))
+    cmap = plt.get_cmap("RdBu_r").copy()
+    cmap.set_bad("0.6")
+    pm = ax.pcolormesh(edges(delays_ns), edges(amps), np.ma.masked_invalid(score.T), cmap=cmap,
+                       vmin=-1, vmax=1, shading="flat", rasterized=True)
+    ax.contour(delays_ns, amps, score.T, levels=[-rho_min, rho_min], colors="k", linewidths=1.5,
+               linestyles="solid")
+    ax.axhline(0.0, color="k", lw=0.8, ls=":")
+    ax.set_xlabel(r"Delay of $R_{\rm C}$, $\Delta t$ (ns)")
+    ax.set_ylabel(r"Amplitude ratio $a$")
+    ax.text(0.98, 0.97, "Same polarity", transform=ax.transAxes, ha="right", va="top",
+            bbox=dict(fc="w", ec="none", alpha=0.8, pad=2))
+    ax.text(0.98, 0.03, "Opposite polarity", transform=ax.transAxes, ha="right", va="bottom",
+            bbox=dict(fc="w", ec="none", alpha=0.8, pad=2))
+    cb = fig.colorbar(pm, ax=ax, ticks=[-1, -rho_min, 0, rho_min, 1])
+    cb.set_label("Agreement score")
+    for v in (-rho_min, rho_min):
+        cb.ax.axhline(v, color="k", lw=1.5)
+    save(fig, out, formats)
+
+
+def plot_examples(syn: Synth, ex_dt_ns, ex_a, rho_min, transmitted, expected, out: Path, formats):
+    nr, nc = len(ex_a), len(ex_dt_ns)
+    fig, axes = plt.subplots(nr, nc, figsize=(3.2 * nc + 1.2, 2.4 * nr + 1.0), sharex=True, sharey=True,
+                             squeeze=False)
+    t_ns = (syn.t - syn.tau) * 1e9
+    c1 = syn.wave(0.0)
+    tw = syn.t_w_s * 1e9
+    xlim = (-tw - 0.4, max(ex_dt_ns) + syn.tpl.t_rel[-1] * 1e9 + 0.3)
+    for i, a in enumerate(ex_a):
+        for j, dly in enumerate(ex_dt_ns):
+            ax = axes[i, j]
+            c2 = a * syn.wave(dly * 1e-9)
+            y = c1 + c2
+            r = pc.ncc_face(y, syn.dt, syn.tpl, syn.tau, syn.t_w_s, syn.lag_max_s)
+            obs = pc.observed_polarity(r.rho_best, transmitted)
+            typ, _ = pc.classify(rho_best=r.rho_best, observed=obs, expected=expected, overlap=False,
+                                 out_of_range=r.out_of_range, rho_min=rho_min)
+            ax.axvspan(-tw, tw, color=COLOR_WINDOW, lw=0, zorder=0)
+            ax.axhline(0, color="0.6", lw=0.6, zorder=1)
+            ax.plot(t_ns, c1, color=COLOR_RB, lw=1.2, ls="--", zorder=2)
+            ax.plot(t_ns, c2, color=COLOR_RC, lw=1.2, ls=":", zorder=2)
+            ax.plot(t_ns, y, color=COLOR_SUM, lw=2.0, zorder=3)
+            ax.text(0.97, 0.05, f"$\\rho$ = {r.rho_best:+.2f}\nType {typ}", transform=ax.transAxes,
+                    ha="right", va="bottom")
+            ax.set_xlim(*xlim)
+            if i == 0:
+                ax.set_title(f"$\\Delta t$ = {dly:g} ns")
+            if j == 0:
+                ax.set_ylabel(f"$a$ = {a:+g}")
+    ymax = max(1.0 + max(abs(a) for a in ex_a), 1.2)
+    axes[0, 0].set_ylim(-ymax, ymax)
+    fig.supxlabel(r"$t - \tau$ (ns)", fontsize=figure_style.FS_LABEL)
+    fig.supylabel("Normalized amplitude", fontsize=figure_style.FS_LABEL)
+    handles = [Line2D([], [], color=COLOR_RB, lw=1.2, ls="--", label=r"$R_{\rm B}$"),
+               Line2D([], [], color=COLOR_RC, lw=1.2, ls=":", label=r"$R_{\rm C}$"),
+               Line2D([], [], color=COLOR_SUM, lw=2.0, label="Sum"),
+               Patch(color=COLOR_WINDOW, label="Time window")]
+    fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.0))
+    fig.tight_layout()
+    save(fig, out, formats)
+
+
+# =============================================================================
+# main
+# =============================================================================
+def main(argv=None):
+    args = parse_args(argv)
+    adir = args.analysis_dir
+    out = args.out or (adir / "overlap_test")
+    out.mkdir(parents=True, exist_ok=True)
+    tpl, t_w_s, lag_max_s, rho_min, settings = load_inputs(adir)
+    transmitted = tpl.polarity            # 例 NPN
+    expected = transmitted                # R_B の期待される極性 = 送信波形と同じ
+
+    n_dt = int(round(args.dt_max / args.dt_step)) + 1
+    delays_ns = np.round(np.arange(n_dt) * args.dt_step, 10)
+    n_a = int(round(args.a_max / args.a_step))
+    amps = np.round(np.arange(-n_a, n_a + 1) * args.a_step, 10)
+    delays_s = delays_ns * 1e-9
+
+    syn = Synth(tpl, t_w_s, lag_max_s, delays_s.max())
+    print(f"template: {hyphen(transmitted)}, {tpl.s.size} samples, dt = {tpl.dt*1e12:.2f} ps; "
+          f"T_w = {t_w_s*1e9:g} ns, lag max = {lag_max_s*1e9:g} ns, rho_min = {rho_min:g}")
+    print(f"grid: dt 0-{delays_ns[-1]:g} ns ({delays_ns.size}), a {amps[0]:g}-{amps[-1]:g} ({amps.size})")
+
+    rho_best, lag_best, rho_at_tau = ncc_grid(syn, delays_s, amps)
+    obs, typ = classify_grid(rho_best, rho_min, transmitted, expected)
+    sign_exp = 1.0 if expected == transmitted else -1.0
+    score = rho_best * sign_exp
+
+    chk = check_against_core(syn, delays_s, amps, rho_best, lag_best, typ, rho_min, transmitted, expected,
+                             args.check, np.random.default_rng(0))
+    if chk:
+        print(f"check vs polarity_core.ncc_face ({chk['n']} pairs): max |d rho| = {chk['max_abs_diff_rho']:.2e}, "
+              f"type/lag mismatches = {chk['n_mismatch_type_or_lag']}")
+
+    # ---- csv
+    with open(out / "overlap_results.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["delta_t_ns", "a", "rho_best", "lag_best_ns", "rho_at_tau", "agreement_score",
+                    "observed_polarity", "type"])
+        for k, d in enumerate(delays_ns):
+            for j, a in enumerate(amps):
+                w.writerow([f"{d:.4f}", f"{a:.4f}", f"{rho_best[k, j]:.5f}", f"{lag_best[k, j]*1e9:.4f}",
+                            f"{rho_at_tau[k, j]:.5f}", f"{score[k, j]:.5f}", hyphen(obs[k, j]), int(typ[k, j])])
+
+    # ---- dt ごとに Type 2 になる最小の |a|
+    pos = amps > 0
+    neg = amps < 0
+    thr_rows = []
+    for k, d in enumerate(delays_ns):
+        row = [f"{d:.4f}"]
+        for m in (pos, neg):
+            aa = np.abs(amps[m])
+            hit = aa[typ[k, m] == 2]
+            row.append(f"{hit.min():.2f}" if hit.size else "")
+        thr_rows.append(row)
+    with open(out / "overlap_threshold.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["delta_t_ns", "min_abs_a_type2_same", "min_abs_a_type2_opposite"])
+        w.writerows(thr_rows)
+
+    # ---- 要約
+    def summarize(mask):
+        t = typ[:, mask]
+        sub = score[:, mask]
+        k2, j2 = np.nonzero(t == 2)
+        a_sub = amps[mask]
+        info = dict(n=int(t.size), n_type1=int(np.sum(t == 1)), n_type2=int(np.sum(t == 2)),
+                    n_type3=int(np.sum(t == 3)), min_score=float(np.nanmin(sub)))
+        if k2.size:
+            info["type2_delta_t_ns_range"] = [float(delays_ns[k2].min()), float(delays_ns[k2].max())]
+            info["type2_min_abs_a"] = float(np.abs(a_sub[j2]).min())
+        return info
+
+    summary = {"same_polarity_a_gt_0": summarize(pos), "opposite_polarity_a_lt_0": summarize(neg)}
+    for key, v in summary.items():
+        extra = ""
+        if "type2_delta_t_ns_range" in v:
+            extra = (f", Type 2 at dt = {v['type2_delta_t_ns_range'][0]:g}-{v['type2_delta_t_ns_range'][1]:g} ns, "
+                     f"|a| >= {v['type2_min_abs_a']:g}")
+        print(f"{key}: Type 1/2/3 = {v['n_type1']}/{v['n_type2']}/{v['n_type3']}, "
+              f"min score = {v['min_score']:+.3f}{extra}")
+
+    # ---- 図
+    plot_map(delays_ns, amps, score, rho_min, out / "overlap_map", args.formats)
+    plot_examples(syn, args.example_dt, args.example_a, rho_min, transmitted, expected,
+                  out / "overlap_examples", args.formats)
+
+    meta = dict(
+        script=dict(name=Path(__file__).name, version=VERSION),
+        analysis_dir=str(adir), created=datetime.now().astimezone().isoformat(timespec="seconds"),
+        model="y(t) = s(t - tau) + a s(t - tau - dt); R_CL and R_CR combined; expected polarity of R_B = transmitted",
+        transmitted_polarity=hyphen(transmitted), t_w_s=t_w_s, lag_max_s=lag_max_s, rho_min=rho_min,
+        grid=dict(dt_ns=[float(delays_ns[0]), float(delays_ns[-1]), args.dt_step],
+                  a=[float(amps[0]), float(amps[-1]), args.a_step]),
+        template_autocorrelation_first_zero_s=tpl.first_zero_of_autocorrelation_s(),
+        check_against_polarity_core=chk, summary=summary,
+        source_settings=dict(analysis_name=settings.get("analysis_name"),
+                             script=settings.get("script")),
+    )
+    (out / "overlap_settings.json").write_text(json.dumps(meta, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(f"written: {out}")
+
+
+if __name__ == "__main__":
+    main()
