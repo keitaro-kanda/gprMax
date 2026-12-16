@@ -197,7 +197,7 @@ python echo_overlap_test.py .../analysis/ncc_v02 --example-a 1.5 -1.5 --example-
 | ファイル | 内容 |
 |---|---|
 | `overlap_map.png/.pdf` | 横軸 Δt、縦軸 a、色 一致度。等高線は −0.9、−0.5、0、0.5、0.9（`MAP_LEVELS`。正と 0 は実線、負は点線。太さは全て `MAP_LW`）で、線を中断して値を書く（位置は `MAP_LABEL_POS`。範囲や閾値を変えたら見直す）。一致度が隣の格子点との間で跳ぶ所（差 > `JUMP_MIN` = 0.2）は、その値が実際には現れないので線を引かない（色の境目だけになる）。a = 0 に白の点線（上が R_B と同じ極性、下が逆の極性） |
-| `overlap_examples.png/.pdf` | 合成波形の例（行 a、列 Δt）。A-scan 図の拡大パネルと同じ描き方：黒の実線が y(t)、赤の実線が最も合った位置 t′ に置いた s(t − t′)、灰色の帯が時間窓 [−T_w, T_w]、下端の黒いバーが t′ の範囲、破線が t = 0 |
+| `overlap_examples.png/.pdf` | 合成波形の例（行 a、列 Δt）。A-scan 図の拡大パネルと同じ描き方：黒の実線が y(t)、blue の破線が第 1 項 s(t)（R_B）、green の点線が第 2 項 a·s(t − Δt)（R_C）、赤の実線が最も合った位置 t′ に置いた s(t − t′)、灰色の帯が時間窓 [−T_w, T_w]、下端の黒いバーが t′ の範囲、破線が t = 0 |
 | `overlap_results.csv` | Δt、a ごとの ρ、最も合った t′（`lag_best_ns`）、t′ = 0 での ρ（`rho_at_tau`）、一致度、極性、Type |
 | `overlap_threshold.csv` | Δt ごとに、Type 2 になる最小の \|a\|（同じ極性 / 逆の極性） |
 | `overlap_settings.json` | 設定、ncc_face との照合結果、要約 |

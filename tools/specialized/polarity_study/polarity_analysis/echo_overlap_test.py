@@ -35,7 +35,8 @@ analyze_polarity.py の CAMPAIGN_DIR / analysis / ANALYSIS_NAME。
                               値を線の上に書く。一致度が隣の格子点との間で跳ぶ所（JUMP_MIN）には線を引かない
                               a = 0 に白の点線（上が R_B と同じ極性、下が逆の極性）
   overlap_examples.png/.pdf   合成波形の例。行が a、列が dt。A-scan 図の拡大パネルと同じ描き方で、
-                              黒の実線が y(t)、赤の実線が最も合った位置 t' に置いた s(t - t')、
+                              黒の実線が y(t)、blue の破線が第 1 項 s(t)（R_B）、green の点線が第 2 項（R_C）、
+                              赤の実線が最も合った位置 t' に置いた s(t - t')、
                               灰色の帯が時間窓 [-T_w, T_w]、下端の黒いバーが t' を動かした範囲
   overlap_results.csv         dt、a ごとの rho、最も合った t'（lag_best_ns）、t' = 0 での rho（rho_at_tau）、極性、Type
   overlap_threshold.csv       dt ごとに、Type 2 になる最小の |a|（同じ極性 / 逆の極性）
@@ -69,12 +70,16 @@ import matplotlib.pyplot as plt        # noqa: E402
 from matplotlib.lines import Line2D    # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 
-VERSION = "1.1.3"
+VERSION = "1.1.4"
 # 波形の例の図は analyze_polarity.py の A-scan 図（拡大パネル）と同じ描き方
 COLOR_SUM = "k"            # 合成波形 y(t)（black）
 COLOR_FIT = "r"            # 最も合った位置に置いた送信波形 s(t - t')（red）
 COLOR_WINDOW = "0.9"       # 時間窓（light gray）
 COLOR_LAG = "k"            # t' を動かした範囲（下端の黒いバー）
+COLOR_RB = "tab:blue"      # 第 1 項 s(t) = R_B（blue、破線）
+COLOR_RC = "tab:green"     # 第 2 項 a s(t - dt) = R_C（green、点線）
+LS_RB, LS_RC = "dashed", "dotted"
+LW_PART = 1.1              # 成分の線（y(t) と s(t - t') より細く）
 # 極性マップの等高線の値（±RHO_MIN が Type の境界）と線の太さ
 MAP_LEVELS = [-0.9, -0.5, 0.0, 0.5, 0.9]
 MAP_LW = 1.2
@@ -286,6 +291,8 @@ def plot_map(delays_ns, amps, score, rho_min, out: Path, formats):
     ax.axhline(0.0, color="w", lw=MAP_LW, ls="dotted")
     ax.set_xlabel(r"Delay of $R_{\rm C}$, $\Delta t$ (ns)")
     ax.set_ylabel(r"Amplitude ratio $a$")
+    ax.grid(visible=True, which="major", color="0.8", lw=0.5, ls=":")
+    ax.minorticks_on()
     cb = fig.colorbar(pm, ax=ax, ticks=[-1, -rho_min, 0, rho_min, 1])
     cb.set_label("Agreement score")
     for lev in MAP_LEVELS:
@@ -328,10 +335,12 @@ def plot_examples(syn: Synth, ex_dt_ns, ex_a, rho_min, transmitted, expected, ou
             ax.axvspan(-tw, tw, color=COLOR_WINDOW, lw=0, zorder=0)
             ax.axvspan(-lag, lag, ymin=0, ymax=0.04, color=COLOR_LAG, lw=0, zorder=1)
             ax.axvline(0.0, color="0.3", ls="--", lw=1.0, zorder=1)
-            ax.plot(t_ns, y, color=COLOR_SUM, lw=1.3, zorder=2)
+            ax.plot(t_ns, c1, color=COLOR_RB, ls=LS_RB, lw=LW_PART, zorder=2)
+            ax.plot(t_ns, c2, color=COLOR_RC, ls=LS_RC, lw=LW_PART, zorder=2)
+            ax.plot(t_ns, y, color=COLOR_SUM, lw=1.3, zorder=3)
             if np.isfinite(r.rho_best):        # 最も合った t' に、最小二乗の倍率で置いた s(t - t')
                 ax.plot((syn.tpl.t_rel + r.lag_best_s) * 1e9, r.amplitude_ls * syn.tpl.s,
-                        color=COLOR_FIT, lw=1.3, alpha=0.9, zorder=3)
+                        color=COLOR_FIT, lw=1.3, alpha=0.9, zorder=4)
             ax.text(0.97, 0.05, f"$\\rho$ = {r.rho_best:+.2f}\nType {typ}", transform=ax.transAxes,
                     ha="right", va="bottom")
             ax.set_xlim(*xlim)
@@ -344,10 +353,12 @@ def plot_examples(syn: Synth, ex_dt_ns, ex_a, rho_min, transmitted, expected, ou
     fig.supxlabel(r"$t$ (ns)", fontsize=figure_style.FS_LABEL)
     fig.supylabel("Normalized amplitude", fontsize=figure_style.FS_LABEL)
     handles = [Line2D([], [], color=COLOR_SUM, lw=1.3, label="y(t)"),
+               Line2D([], [], color=COLOR_RB, ls=LS_RB, lw=LW_PART, label="s(t)"),
+               Line2D([], [], color=COLOR_RC, ls=LS_RC, lw=LW_PART, label=r"$R_{\rm C}$"),
                Line2D([], [], color=COLOR_FIT, lw=1.3, alpha=0.9, label="s(t - t')"),
                Patch(color=COLOR_WINDOW, label="Time window"),
                Patch(color=COLOR_LAG, label="Range of $t'$")]
-    fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.0))
+    fig.legend(handles=handles, loc="lower center", ncol=6, frameon=False, bbox_to_anchor=(0.5, 1.0))
     fig.tight_layout()
     save(fig, out, formats)
 
