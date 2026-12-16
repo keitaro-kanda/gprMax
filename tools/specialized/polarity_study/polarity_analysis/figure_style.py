@@ -37,10 +37,11 @@ def apply() -> None:
         "legend.fontsize": FS_LEGEND,
         "legend.title_fontsize": FS_LEGEND,
         "figure.dpi": 100,
-        # グリッド線（主目盛りの位置、light gray の細線）と補助目盛り
+        # グリッド線（主目盛りの位置、light gray の細い一点鎖線）と補助目盛り
         "axes.grid": True,
-        "grid.color": "0.8",
-        "grid.linewidth": 0.6,
+        "grid.color": "0.5",
+        "grid.linewidth": 0.4,
+        "grid.linestyle": "-.",
         "xtick.minor.visible": True,
         "ytick.minor.visible": True,
     })
