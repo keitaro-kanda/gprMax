@@ -6,14 +6,21 @@ plot_model_geometry.py  --  計算モデルの図（図 1 の素材）
 gprMax の形状ファイル（.vti、#geometry_view の 'n'）から、媒質を固定の色で塗り分けたモデル図を描く。
 全体図と拡大図を、別々の図として出力する。
 
-    python plot_model_geometry.py [キャンペーンフォルダ または .vti ...] [オプション]
+    python plot_model_geometry.py
 
-  キャンペーンフォルダを指定すると、manifest.json の順に全ケースの図を順番に作る（既にあるものは飛ばす）。
-  .vti を直接指定すると、そのケースだけを作る。
+  実行すると、次の項目を順に尋ねる（[ ] の中が既定値。Enter だけで既定値）。
+    対象            キャンペーンフォルダ または .vti（複数は ; で区切る）。既定は CAMPAIGN_DIR
+                    キャンペーンフォルダを指定すると、manifest.json の順に全ケースの図を順番に作る（既にあるものは飛ばす）。
+                    .vti を直接指定すると、そのケースだけを作る。
+    対象を絞るか     キャンペーンフォルダのとき。グループ、対象（rock void）、ケース ID を尋ねる
+    寸法線を描くか   拡大図に寸法線（w, h, d, h_antenna）とフレネル帯の範囲（2r_F、破線）を描く
+    ケース名を描くか  図の上のケース名
+    作り直すか       既にある図も作り直す
+  出力形式は FORMATS で決める。
 
 読み取るもの
   .vti        媒質（Material）、PML と送信点（Sources_PML: 1 = PML, 2 = 送信点）、受信点（Receivers: 1）
-  ケース JSON  媒質の比誘電率（凡例の表示）、地表の高さ、アンテナの位置、反射体の寸法とフレネル半径（--annotate）
+  ケース JSON  媒質の比誘電率（凡例の表示）、地表の高さ、アンテナの位置、反射体の寸法とフレネル半径（寸法線を描くとき）
               .vti と同じフォルダの <case_id>.json。なければ媒質の名前だけで描く。
 
 出力（.in と同じ階層の geometry/ フォルダ）
@@ -23,22 +30,17 @@ gprMax の形状ファイル（.vti、#geometry_view の 'n'）から、媒質�
 色（論文の本文やキャプションで呼びやすい名前）
   真空・空洞 white、レゴリス light brown、岩片 dark gray、PML blue（半透明）、送受信点 red（星）
 
-オプション
-  --groups / --targets / --cases   対象を絞る（キャンペーンフォルダを指定したとき）
-  --annotate      拡大図に寸法線（w, h, d, h_antenna）とフレネル帯の範囲（2r_F、破線）を描く
-  --no-title      図の上のケース名を描かない
-  --force         既にある図も作り直す
-  --formats png pdf
+グリッド線は描かない（媒質でない線を描かないため）。補助目盛りは描く。
 """
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import sys
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
@@ -50,6 +52,7 @@ import matplotlib.pyplot as plt                     # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import figure_style                                 # noqa: E402
 figure_style.apply()
+from ask_input import ask_list, ask_text, ask_yes   # noqa: E402
 from matplotlib.lines import Line2D                 # noqa: E402
 from matplotlib.patches import Patch                # noqa: E402
 
@@ -73,6 +76,7 @@ ANTENNA_COLOR = ("red", "#e00000")
 ZOOM_MARGIN_X_M = 1.0       # 拡大図: 反射体の左右の余白（幅の半分 + これ。最小 ±1.5 m、平行平板は ±3 m）
 ZOOM_MARGIN_BOTTOM_M = 0.5  # 拡大図: 反射体の底面の下の余白
 ZOOM_MARGIN_TOP_M = 0.3     # 拡大図: アンテナの上の余白
+FORMATS = ["png", "pdf"]    # 出力形式
 # =============================================================================
 
 
@@ -274,6 +278,7 @@ def draw(geo: Dict, d: Optional[Dict], out_base: Path, zoom: bool, annotate: boo
 
     ax.set_xlim(*xlim)
     ax.set_ylim(*ylim)
+    ax.grid(False)                                        # 媒質でない線は描かない
     ax.set_xlabel("Horizontal distance from antenna (m)")
     ax.set_ylabel("Depth below surface (m)")
     if title:
@@ -336,17 +341,23 @@ def collect(args) -> List[Path]:
     return paths
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("paths", nargs="*", type=Path, default=[CAMPAIGN_DIR])
-    ap.add_argument("--groups", nargs="+", choices=["reference", "slab", "nominal", "depth"])
-    ap.add_argument("--targets", nargs="+", choices=["rock", "void"])
-    ap.add_argument("--cases", nargs="+")
-    ap.add_argument("--annotate", action="store_true")
-    ap.add_argument("--no-title", action="store_true")
-    ap.add_argument("--force", action="store_true")
-    ap.add_argument("--formats", nargs="+", default=["png", "pdf"])
-    a = ap.parse_args(argv)
+def ask_options() -> Dict:
+    s = ask_text("対象（キャンペーンフォルダ または .vti。複数は ; で区切る）", str(CAMPAIGN_DIR))
+    a = dict(paths=[Path(v.strip()).expanduser() for v in s.split(";") if v.strip()],
+             groups=None, targets=None, cases=None)
+    if any(p.suffix != ".vti" for p in a["paths"]) and ask_yes("対象を絞りますか？", False):
+        a["groups"] = ask_list("  グループ", ["reference", "slab", "nominal", "depth"])
+        a["targets"] = ask_list("  対象", ["rock", "void"])
+        a["cases"] = ask_list("  ケース ID")
+    a["annotate"] = ask_yes("拡大図に寸法線とフレネル帯の範囲を描きますか？", False)
+    a["no_title"] = not ask_yes("図の上にケース名を描きますか？", True)
+    a["force"] = ask_yes("既にある図も作り直しますか？", False)
+    a["formats"] = FORMATS
+    return a
+
+
+def main() -> int:
+    a = SimpleNamespace(**ask_options())
 
     vtis = collect(a)
     n = len(vtis)
@@ -374,7 +385,7 @@ def main(argv=None) -> int:
         eta = el / k * (n - k)
         print(f"[{k:3d}/{n}] {100*k/n:5.1f}%  {int(el)//60:02d}:{int(el)%60:02d} elapsed, "
               f"ETA {int(eta)//60:02d}:{int(eta)%60:02d}  {cid}", flush=True)
-    print(f"\ndone: {done} drawn, {skipped} already existed (use --force to redraw), {missing} without .vti")
+    print(f"\ndone: {done} drawn, {skipped} already existed (answer y to redraw), {missing} without .vti")
     return 0
 
 

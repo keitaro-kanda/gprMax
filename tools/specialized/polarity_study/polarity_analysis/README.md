@@ -11,23 +11,31 @@
 | `analyze_polarity.py` | 段階 1。.out を読んで判定し、csv とケースごとの A-scan 図を出す。設定はファイル先頭の `[EDIT HERE]` |
 | `plot_polarity_maps.py` | 段階 2。csv だけを読み、まとめの図を描く（数秒） |
 | `polarity_core.py` | 判定の計算（送信波形の切り出し、規格化相互相関、分類） |
+| `ask_input.py` | 各スクリプトの選択肢を実行時に input() で尋ねる小さな関数 |
 
 ## 使い方
 
-```bash
-# 段階 1（全 334 ケース。A-scan 図込みで数分。ターミナルに 1 ケース 1 行で進捗と残り時間を表示）
-python analyze_polarity.py /Volumes/SSD_Kanda_BUFFALO/gprMax/domain_10x10/Polarity_EPS/polarity_v01
+どのスクリプトも引数なしで実行する。選択肢は実行時に順に尋ねる（`[ ]` の中が既定値。Enter だけで既定値）。
 
-# 段階 2
-python plot_polarity_maps.py /Volumes/SSD_Kanda_BUFFALO/gprMax/domain_10x10/Polarity_EPS/polarity_v01/analysis/ncc_v02
-python plot_polarity_maps.py .../analysis/ncc_v02 --rho-min 0.7      # 閾値を変えて描き直す（別フォルダに出る）
+```bash
+python analyze_polarity.py      # 段階 1（全 334 ケース。A-scan 図込みで数分。1 ケース 1 行で進捗と残り時間を表示）
+python plot_polarity_maps.py    # 段階 2
 ```
 
-パスを省略すると、`analyze_polarity.py` 先頭の `CAMPAIGN_DIR` と `ANALYSIS_NAME` を使う。
+**段階 1 で尋ねること**
+1. キャンペーンフォルダ（既定は先頭の `CAMPAIGN_DIR`）
+2. 解析名（既定は `ANALYSIS_NAME`）
+3. 対象を絞るか。絞る場合はグループ（slab nominal depth）、対象（rock void）、ケース ID を空白区切りで入力（Enter で全て）。
+   一部だけ判定し直すと、結果は前回の csv に上書きで合流する
+4. A-scan の図を描くか（描かなければ判定と csv だけで速い）
+5. 前回の解析と設定（T_w など）が違うときだけ、上書きするか。上書きしない場合は、別の解析名で実行し直す
 
-段階 1 のオプション: `--groups slab nominal depth`、`--targets rock void`、`--cases ID ...`（一部だけ判定し直す。
-結果は前回の csv に上書きで合流する）、`--no-ascan`（図を描かない）、`--name`（解析名）、`--force`。
-判定の設定（T_w など）を変えたときは、`--name` で別の解析名にする（同じ名前だと停止する）。
+**段階 2 で尋ねること**
+1. 解析フォルダ（既定は `CAMPAIGN_DIR / analysis / ANALYSIS_NAME`）
+2. |ρ| の閾値（既定は `RHO_MIN`。閾値ごとに別フォルダに出る）
+3. フレネル帯の線（w = r_F, 2r_F, 4r_F）を描くか
+
+出力形式（png、pdf）は `plot_polarity_maps.py` 先頭の `FORMATS` で決める。
 
 ## 判定の設定（原稿 2.5 節）
 
@@ -52,7 +60,7 @@ ncc_v02/
 ├── analysis_settings.json     設定、δt、送信波形の切り出し範囲、自己相関のゼロ点（原稿に書く値の控え）
 ├── traces.npz                 背景を除いた全波形 x(t)（case_ids, x, dt）と送信波形
 ├── figs/transmitted_waveform.png   送信波形と切り出し範囲、自己相関と t′ の範囲
-├── figs/transmitted_spectrum.png   送信波形（V/m）と振幅スペクトル（dB）。ピーク周波数と半値（振幅 0.5 倍 = −6 dB）の帯域
+├── figs/transmitted_spectrum.png   送信波形（V/m）と振幅スペクトル（dB）。ピーク周波数
 ├── ascan/                     ケースごとの A-scan と判定（原稿の図 4 の元）
 │   ├── rock/depth02m/H1.250m/rock_depth02m_H1.250m_W0.400m.png など   深さ > 高さ > 幅の違うケース
 │   └── slab/rock/slab_rock_depth02m_H0.500m.png など
@@ -79,7 +87,7 @@ ncc_v02/
 | `fresnel_radius_m`, `width_over_fresnel_diameter` | その面の r_F と w / 2r_F |
 | `amplitude_ls`, `window_peak_abs` | 送信波形の倍率（最小二乗）と窓内の最大振幅 |
 
-段階 2 は `type_reason` が `overlap` のものを Type 3 のまま残し、それ以外は `--rho-min` で分類し直す。
+段階 2 は `type_reason` が `overlap` のものを Type 3 のまま残し、それ以外は指定した閾値で分類し直す。
 
 ### 上面と底面の重なり（ncc_v02 から）
 
@@ -97,13 +105,13 @@ ncc_v02/
 * 線の名前は凡例に載せず、線の左側に線の傾きに合わせて書く。名前の高さは線ごとに変えている
   （縦軸の範囲の 80%、62%、44%。`FRESNEL_LABEL_FRAC`）。その高さで線が図の外にあるときは、図の中にある部分の中央に書く。
 * 底面の r_F は高さ h とともに大きくなるので、底面の線は右に傾く。上面の線は縦の直線。
-* `--no-fresnel` で線を描かない。
+* 段階 2 の「フレネル帯の線を描くか」で n と答えると、線を描かない。
 
 ### 一致度の図（score_maps）
 
 * 一致度（agreement score）= ρ_best × σ。σ は期待される極性が送信波形と同じ（N-P-N）なら +1、逆（P-N-P）なら −1。
   |一致度| = |ρ_best| で、符号が Type 1（+）と Type 2（−）を分ける。
-* カラーバーに閾値 ±`--rho-min` の線を引き、左に数値（−1、−0.5、0.5、1）、右に区間の Type 名を書く
+* カラーバーに閾値 ±（段階 2 で指定した閾値）の線を引き、左に数値（−1、−0.5、0.5、1）、右に区間の Type 名を書く
   （一致度 ≥ 0.5 が Type 1、≤ −0.5 が Type 2、その間 |一致度| < 0.5 が Type 3）。
 * エコーが重なる Type 3 のマスは灰色（凡例 `Overlap (Type 3)`。該当がなければ凡例に出さない）。|ρ| が閾値未満のマスには黒い点。
 
@@ -114,8 +122,8 @@ analysis_settings.json の `transmitted_waveform.delta_t_s` とターミナル�
 
 `figs/transmitted_spectrum.png`（パネルのタイトルなし）
 * 左：自由空間の波形（V/m）、切り出した s(t)、主ピーク。
-* 右：計算時間全体の波形の振幅スペクトル（最大値を 0 dB）。半値（振幅 0.5 倍 = −6 dB）の帯域を red の横線で示す。
-  ピーク周波数と半値の帯域は analysis_settings.json の `transmitted_waveform.spectrum` にも記録する。
+* 右：計算時間全体の波形の振幅スペクトル（最大値を 0 dB）とピーク周波数。
+  半値（振幅 0.5 倍 = −6 dB）の帯域は図に描かず、analysis_settings.json の `transmitted_waveform.spectrum` に記録する。
 
 ### A-scan 図
 
@@ -133,11 +141,18 @@ analysis_settings.json の `transmitted_waveform.delta_t_s` とターミナル�
 各ケースの形状ファイル（.vti）から、媒質を固定の色で塗り分けたモデル図を描く（図 1 の素材）。
 
 ```bash
-python plot_model_geometry.py /Volumes/.../polarity_v01              # 全ケース（manifest.json の順。既にある図は飛ばす）
-python plot_model_geometry.py /Volumes/.../polarity_v01 --groups slab reference
-python plot_model_geometry.py <case>/<case_id>_geometry.vti           # 1 ケースだけ
-python plot_model_geometry.py /Volumes/.../polarity_v01 --cases rock_depth02m_H1250mm_W0400mm --annotate
+python plot_model_geometry.py
 ```
+
+実行時に尋ねること（`[ ]` の中が既定値。Enter だけで既定値）
+1. 対象：キャンペーンフォルダ（manifest.json の順に全ケース。既にある図は飛ばす）または .vti（そのケースだけ）。
+   複数は `;` で区切る。既定は先頭の `CAMPAIGN_DIR`
+2. 対象を絞るか（キャンペーンフォルダのとき）。グループ（reference slab nominal depth）、対象（rock void）、ケース ID
+3. 拡大図に寸法線とフレネル帯の範囲を描くか
+4. 図の上にケース名を描くか
+5. 既にある図も作り直すか
+
+出力形式（png、pdf）は先頭の `FORMATS` で決める。
 
 出力は各ケースの .in と同じ階層の `geometry/` に、`<case_id>_model_full`（計算領域の全体）と
 `<case_id>_model_zoom`（アンテナと反射体の周り）を PNG と PDF で保存する。
@@ -151,9 +166,9 @@ python plot_model_geometry.py /Volumes/.../polarity_v01 --cases rock_depth02m_H1
 | 送受信点 | red の星（送受信点が別なら、送信点 = 星、受信点 = 下向き三角） | .vti の Sources_PML = 2、Receivers = 1 |
 
 * 横軸はアンテナからの水平距離、縦軸は地表からの深さ（ケース JSON の地表の高さ）。縦横の縮尺は同じ。
-* 反射体の輪郭線は描かない。`--annotate` を付けると、拡大図に寸法線（w, h, d, h_antenna）と
+* 反射体の輪郭線とグリッド線は描かない（媒質でない線は描かない）。補助目盛りは描く。
+* 寸法線を描くと答えると、拡大図に寸法線（w, h, d, h_antenna）と
   上面・底面の第 1 フレネル帯の範囲（red の破線）を描いた `_annotated` 版を別に出力する。
-* `--no-title` でケース名の題を消す。`--force` で既にある図も作り直す。
 * 1 ケース 2 図で約 4 秒（こちらの環境）。全 336 ケースで 20 分程度。
 
 ## 図の文字の大きさ（全ての図に共通の規則）
@@ -166,6 +181,12 @@ python plot_model_geometry.py /Volumes/.../polarity_v01 --cases rock_depth02m_H1
 | 目盛り、凡例、図中の文字 | 14 |
 
 文字が大きいので、タイトルと凡例には最低限の情報（線の意味や名称）だけを書く。
+
+グリッド線（light gray の細線）と補助目盛りも `figure_style.py` で既定にしている。例外は次のとおり。
+
+* モデル図：グリッド線なし（媒質でない線は描かない）。補助目盛りはあり。
+* Type と一致度のマップ：補助目盛りなし（目盛りを計算の設定値に置いているため）。グリッド線はあり。
+* 補助図 (b)：縦軸（高さと深さの組）の補助目盛りなし。
 
 ## エコーの重なりの検証（4 章）: `echo_overlap_test.py`
 
@@ -185,19 +206,19 @@ python plot_model_geometry.py /Volumes/.../polarity_v01 --cases rock_depth02m_H1
 * コードの内部では時間軸の途中に原点を置いて計算している（結果は同じ）。図の横軸は t（`t (ns)`）。
 
 ```bash
-python echo_overlap_test.py .../analysis/ncc_v02            # 数秒
-python echo_overlap_test.py .../analysis/ncc_v02 --example-a 1.5 -1.5 --example-dt 0.3 1.2
+python echo_overlap_test.py     # 解析フォルダを尋ねる（Enter で CAMPAIGN_DIR / analysis / ANALYSIS_NAME）。数秒
 ```
 
-オプション: `--dt-max 3 --dt-step 0.01`（ns）、`--a-max 2 --a-step 0.01`、`--example-dt`、`--example-a`、
-`--check 200`（無作為に選んだ組で `ncc_face` / `classify` を直接呼んで照合する）、`--out`、`--formats`。
+ほかの設定はスクリプト冒頭の定数で決める：`DT_MAX_NS`、`DT_STEP_NS`（Δt の最大と刻み、ns）、`A_MAX`、`A_STEP`、
+`EXAMPLE_DT_NS`、`EXAMPLE_A`（波形の例の Δt と a）、`CHECK_N`（無作為に選んだ組で `ncc_face` / `classify` を直接呼んで照合する数）、
+`FORMATS`、`OUT_DIR`（出力フォルダ。None なら `<解析フォルダ>/overlap_test`）。
 
 **t′ の範囲を変えた結果（自動で追加）**
 
 * 1 回の実行で、既定の結果（`overlap_test/`、t′ の範囲は analysis_settings.json の値）に加えて、
   t′ を動かす範囲だけを変えた結果を、スクリプト冒頭の `LAG_MAX_EXTRA_NS`（既定 `[0.2, 0.8]` ns）の値ごとに作る。
   時間窓 T_w と閾値は変えない。出力は同じ階層の `overlap_test_lag0.20/`、`overlap_test_lag0.80/`（中身は同じ 5 種類のファイル）。
-  `--out` を指定したときは、そのフォルダ名に `_lag{値}` を付けたフォルダを同じ階層に作る。
+  `OUT_DIR` を指定したときは、そのフォルダ名に `_lag{値}` を付けたフォルダを同じ階層に作る。
 * 既定と同じ値は作らない。`LAG_MAX_EXTRA_NS = []` にすると既定の結果だけを作る。
 * 極性マップの等高線の値は、`MAP_LABEL_POS` が既定の設定に合わせてあるので、t′ の範囲を変えた結果では自動で置く。
 * 送信波形の自己相関が最初に 0 になる時間（0.47 ns）より広い値では、ずれた位置の山で逆符号に合う判定が起きうる（ターミナルに注意を出す）。

@@ -12,6 +12,9 @@ figure_style.py
 
 色は、本文やキャプションで呼びやすい名前の色（white、light brown、dark gray、
 blue、red など）あるいは matplotlib の既定色を使う。
+
+グリッド線と補助目盛りは既定で付ける。付けない図では、そのスクリプトの中で個別に消す
+（例: モデル図は媒質でない線を描かないのでグリッド線なし）。
 """
 FS_TITLE = 18
 FS_LABEL = 18
@@ -34,4 +37,10 @@ def apply() -> None:
         "legend.fontsize": FS_LEGEND,
         "legend.title_fontsize": FS_LEGEND,
         "figure.dpi": 100,
+        # グリッド線（主目盛りの位置、light gray の細線）と補助目盛り
+        "axes.grid": True,
+        "grid.color": "0.8",
+        "grid.linewidth": 0.6,
+        "xtick.minor.visible": True,
+        "ytick.minor.visible": True,
     })

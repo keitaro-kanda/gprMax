@@ -24,12 +24,11 @@ T_w、LAG_MAX、RHO_MIN は analysis_settings.json の値を使う。
 （時間窓 T_w と閾値は変えない）。Type の境界が t' の範囲で決まっているかを確かめるため。
 （コードの内部では、時間軸の途中の標本 tau を t = 0 として計算している。結果は同じ）
 
-    python echo_overlap_test.py [解析フォルダ] [--out DIR] [--dt-max 3] [--dt-step 0.01]
-                                [--a-max 2] [--a-step 0.01] [--example-dt 0.25 0.5 0.75 1.0 1.25 1.5]
-                                [--example-a 2 1 -1 -2] [--formats png pdf]
+    python echo_overlap_test.py
 
-解析フォルダ（traces.npz と analysis_settings.json があるフォルダ）の既定は
-analyze_polarity.py の CAMPAIGN_DIR / analysis / ANALYSIS_NAME。
+実行すると、解析フォルダ（traces.npz と analysis_settings.json があるフォルダ）を尋ねる
+（既定は analyze_polarity.py の CAMPAIGN_DIR / analysis / ANALYSIS_NAME。Enter だけで既定値）。
+Δt と a の範囲・刻み、波形の例の Δt と a、照合する組の数、出力形式、出力フォルダは、冒頭の定数で決める。
 
 出力（既定は <解析フォルダ>/overlap_test/）
   overlap_map.png/.pdf        横軸 dt、縦軸 a、色 一致度（rho x 期待される極性の符号）。
@@ -46,16 +45,18 @@ analyze_polarity.py の CAMPAIGN_DIR / analysis / ANALYSIS_NAME。
 
 t' の範囲を変えた結果は、LAG_MAX_EXTRA_NS の値ごとに、出力フォルダと同じ階層の
 <出力フォルダ名>_lag{値 ns}/（例 overlap_test_lag0.20/、overlap_test_lag0.80/）に同じ 5 種類のファイルを書く。
+
+図にはグリッド線と補助目盛りを描く。
 """
 from __future__ import annotations
 
-import argparse
 import csv
 import json
 import math
 import sys
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -63,6 +64,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import polarity_core as pc   # noqa: E402
+from ask_input import ask_path   # noqa: E402
 
 try:
     from analyze_polarity import CAMPAIGN_DIR, ANALYSIS_NAME
@@ -75,7 +77,7 @@ import matplotlib.pyplot as plt        # noqa: E402
 from matplotlib.lines import Line2D    # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 # 波形の例の図は analyze_polarity.py の A-scan 図（拡大パネル）と同じ描き方
 COLOR_SUM = "k"            # 合成波形 y(t)（black）
 COLOR_FIT = "r"            # 最も合った位置に置いた送信波形 s(t - t')（red）
@@ -99,24 +101,21 @@ MAP_LABEL_POS = {0.9: [(1.45, 0.55), (1.0, -0.88)], 0.5: [(1.15, 1.25)], -0.5: [
 # 送信波形の自己相関が最初に 0 になる時間（ncc_v02 で 0.47 ns）より広い値では、ずれた位置の山で
 # 逆符号に合う判定が起きうる。空のリストにすると既定の結果だけを作る
 LAG_MAX_EXTRA_NS = [0.2, 0.8]
+# 計算の範囲と出力（めったに変えないもの）
+OUT_DIR = None                     # 出力フォルダ。None なら <解析フォルダ>/overlap_test
+DT_MAX_NS, DT_STEP_NS = 3.0, 0.01  # 遅れ dt の最大と刻み [ns]
+A_MAX, A_STEP = 2.0, 0.01          # 振幅比 |a| の最大と、a の刻み
+EXAMPLE_DT_NS = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5]   # 波形の例の dt [ns]（列）
+EXAMPLE_A = [2.0, 1.0, -1.0, -2.0]                  # 波形の例の a（行）
+CHECK_N = 200                      # polarity_core.ncc_face と照合する (dt, a) の組の数（0 で照合しない）
+FORMATS = ["png", "pdf"]           # 出力形式
 
 
-def parse_args(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("analysis_dir", nargs="?", type=Path, default=CAMPAIGN_DIR / "analysis" / ANALYSIS_NAME)
-    p.add_argument("--out", type=Path, default=None, help="出力フォルダ（既定 <解析フォルダ>/overlap_test）")
-    p.add_argument("--dt-max", type=float, default=3.0, help="遅れ dt の最大 [ns]")
-    p.add_argument("--dt-step", type=float, default=0.01, help="遅れ dt の刻み [ns]")
-    p.add_argument("--a-max", type=float, default=2.0, help="振幅比 |a| の最大")
-    p.add_argument("--a-step", type=float, default=0.01, help="振幅比 a の刻み")
-    p.add_argument("--example-dt", type=float, nargs="+", default=[0.25, 0.5, 0.75, 1.0, 1.25, 1.5],
-                   help="波形の例の dt [ns]（列）")
-    p.add_argument("--example-a", type=float, nargs="+", default=[2.0, 1.0, -1.0, -2.0],
-                   help="波形の例の a（行）")
-    p.add_argument("--check", type=int, default=200,
-                   help="polarity_core.ncc_face と照合する (dt, a) の組の数（0 で照合しない）")
-    p.add_argument("--formats", nargs="+", default=["png", "pdf"])
-    return p.parse_args(argv)
+def get_options() -> SimpleNamespace:
+    """解析フォルダだけを尋ね、ほかは冒頭の定数を使う"""
+    return SimpleNamespace(analysis_dir=ask_path("解析フォルダ", CAMPAIGN_DIR / "analysis" / ANALYSIS_NAME),
+                           dt_max=DT_MAX_NS, dt_step=DT_STEP_NS, a_max=A_MAX, a_step=A_STEP,
+                           example_dt=EXAMPLE_DT_NS, example_a=EXAMPLE_A, check=CHECK_N, formats=FORMATS)
 
 
 def hyphen(label: str) -> str:
@@ -373,11 +372,11 @@ def plot_examples(syn: Synth, ex_dt_ns, ex_a, rho_min, transmitted, expected, ou
 # =============================================================================
 # main
 # =============================================================================
-def main(argv=None):
-    args = parse_args(argv)
+def main():
+    args = get_options()
     adir = args.analysis_dir
     tpl, t_w_s, lag_max_s, rho_min, settings = load_inputs(adir)
-    out = args.out or (adir / "overlap_test")
+    out = Path(OUT_DIR) if OUT_DIR else adir / "overlap_test"
     # 既定: analysis_settings.json の設定（t' の範囲も含む）
     run_one(args, adir, out, tpl, t_w_s, lag_max_s, rho_min, settings, lag_override=False)
     # t' の範囲だけを変えた結果を、同じ階層の別フォルダに追加する

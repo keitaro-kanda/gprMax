@@ -6,7 +6,14 @@ analyze_polarity.py  --  段階 1: 極性判定
 キャンペーンフォルダ（generate_polarity_inputs.py が作ったもの）の .out を読み、
 原稿 2.5 節の手順で上面と底面のエコーの極性を判定する。
 
-    python analyze_polarity.py [キャンペーンフォルダ] [オプション]
+    python analyze_polarity.py
+
+実行すると、次の項目を順に尋ねる（[ ] の中が既定値。Enter だけで既定値）。
+  キャンペーンフォルダ   既定は CAMPAIGN_DIR
+  解析名               既定は ANALYSIS_NAME
+  対象を絞るか         絞る場合は、グループ（slab nominal depth）、対象（rock void）、ケース ID を尋ねる
+  A-scan の図を描くか   描かなければ判定と csv だけ（速い）
+  上書きするか         前回の設定と違うときだけ尋ねる
 
 出力（<キャンペーン>/analysis/<解析名>/）
   polarity_results.csv    1 ケース・1 面につき 1 行（判定に使った値と結果）
@@ -21,17 +28,9 @@ analyze_polarity.py  --  段階 1: 極性判定
 
 まとめの図は plot_polarity_maps.py（段階 2）で描く。
 
-オプション
-  --name NAME          解析名（既定は ANALYSIS_NAME）
-  --groups ...         slab nominal depth のうち対象にするもの
-  --targets ...        rock void
-  --cases ID ...       ケース ID を直接指定
-  --no-ascan           A-scan の図を描かない（判定と csv だけ。速い）
-  --force              設定が前回と違っても上書きする
 """
 from __future__ import annotations
 
-import argparse
 import csv
 import datetime as _dt
 import hashlib
@@ -41,6 +40,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Dict, List
 
 import numpy as np
@@ -49,8 +49,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import polarity_core as pc   # noqa: E402
+from ask_input import ask_list, ask_path, ask_text, ask_yes   # noqa: E402
 
-SCRIPT_VERSION = "2.0.0"
+SCRIPT_VERSION = "2.1.0"
 
 # =============================================================================
 # [EDIT HERE] 解析の設定（原稿 2.5 節）
@@ -101,16 +102,16 @@ def sha256_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def parse_args(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("campaign", nargs="?", type=Path, default=CAMPAIGN_DIR)
-    p.add_argument("--name", default=ANALYSIS_NAME)
-    p.add_argument("--groups", nargs="+", choices=["slab", "nominal", "depth"])
-    p.add_argument("--targets", nargs="+", choices=["rock", "void"])
-    p.add_argument("--cases", nargs="+")
-    p.add_argument("--no-ascan", action="store_true")
-    p.add_argument("--force", action="store_true")
-    return p.parse_args(argv)
+def ask_options() -> Dict:
+    """実行時に尋ねる項目（上書きするかは、前回の設定と違うときに main で尋ねる）"""
+    a = dict(campaign=ask_path("キャンペーンフォルダ", CAMPAIGN_DIR),
+             name=ask_text("解析名", ANALYSIS_NAME), groups=None, targets=None, cases=None)
+    if ask_yes("対象を絞りますか？", False):
+        a["groups"] = ask_list("  グループ", ["slab", "nominal", "depth"])
+        a["targets"] = ask_list("  対象", ["rock", "void"])
+        a["cases"] = ask_list("  ケース ID")
+    a["no_ascan"] = not ask_yes("A-scan の図を描きますか？", True)
+    return a
 
 
 def load_json(path: Path) -> Dict:
@@ -336,8 +337,8 @@ def plot_ascan(path: Path, d: Dict, t: np.ndarray, x: np.ndarray, tpl: pc.Templa
 
 
 # -----------------------------------------------------------------------------
-def main(argv=None) -> int:
-    a = parse_args(argv)
+def main() -> int:
+    a = SimpleNamespace(**ask_options())
     camp = a.campaign.resolve()
     if not (camp / "manifest.json").exists():
         print(f"manifest.json not found in {camp}")
@@ -409,9 +410,8 @@ def main(argv=None) -> int:
         old_settings = load_json(out_dir / "analysis_settings.json")
         same = (old_settings.get("method") == json.loads(json.dumps(settings["method"])) and
                 abs(old_settings["transmitted_waveform"]["delta_t_s"] - tpl.delta_t_s) < 1e-15)
-        if not same and not a.force:
-            print(f"Settings differ from the previous analysis in {out_dir}.\n"
-                  f"Use another --name, or --force to overwrite.")
+        if not same and not ask_yes(f"前回の解析（{out_dir}）と設定が違います。上書きしますか？"
+                                    f"（上書きしない場合は、別の解析名で実行し直してください）", False):
             return 1
         if not same:
             old_settings = None          # 前回の行は引き継がない
