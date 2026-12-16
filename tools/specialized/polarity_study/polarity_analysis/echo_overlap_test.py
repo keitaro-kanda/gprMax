@@ -3,21 +3,24 @@
 echo_overlap_test.py  --  エコーの重なりによる極性の変化の検証（4 章）
 =====================================================================
 
-底面のエコー R_B に、角のエコー R_C（R_CL + R_CR）が重なったときの合成波形を、
+底面のエコー R_B に、上面の角から出て底面で反射した成分 R_CL'、R_CR' が重なったときの合成波形を、
 原稿 2.5 節と同じ方法（polarity_core.ncc_face と同じ式）で判定する。
 
-    y(t) = s(t - tau) + a * s(t - tau - dt)
+    y(t) = s(t) + a * s(t - dt)
 
-  s(t)  送信波形（analyze_polarity.py が切り出したもの。traces.npz の template）
-  a     R_B に対する R_C の振幅比。a > 0 は同じ極性、a < 0 は逆の極性
-  dt    R_C の R_B に対する遅れ（>= 0）
+  t     合成計算だけの時間軸（シミュレーションの時間軸とは別）。R_B の主ピークを t = 0 とする
+  s(t)  送信波形（analyze_polarity.py が切り出したもの。traces.npz の template）。主ピークが t = 0、
+        主ピークの振幅が 1。第 1 項 s(t) が R_B を表す
+  a     R_B に対する R_CL' + R_CR' の振幅比。a > 0 は R_B と同じ極性、a < 0 は逆の極性
+  dt    R_CL'、R_CR' の R_B に対する遅れ（>= 0）
 
-送受信点の間隔 0 m で反射体は左右対称なので、R_CL と R_CR は同時に届く。2 つをまとめて
+送受信点の間隔 0 m で反射体は左右対称なので、R_CL' と R_CR' は同時に届く。2 つをまとめて
 振幅比 a の 1 つの波として扱う。R_B の期待される極性は送信波形と同じ（Type 1 = N-P-N）とする。
 期待される極性が逆の場合（空洞の底面など）は全体の符号を反転するだけで、結論は同じ。
 
-判定は R_B の到達時刻 tau を基準にする（時間窓 tau +- T_w、|t' - tau| <= LAG_MAX、|rho| < RHO_MIN は Type 3）。
+判定は実際の解析と同じ設定（時間窓 [-T_w, T_w]、|t'| <= LAG_MAX、|rho| < RHO_MIN は Type 3）。
 T_w、LAG_MAX、RHO_MIN は analysis_settings.json の値を使う。
+（コードの内部では、時間軸の途中の標本 tau を t = 0 として計算している。結果は同じ）
 
     python echo_overlap_test.py [解析フォルダ] [--out DIR] [--dt-max 3] [--dt-step 0.01]
                                 [--a-max 2] [--a-step 0.01] [--example-dt 0.25 0.5 0.75 1.0 1.25 1.5]
@@ -28,9 +31,13 @@ analyze_polarity.py の CAMPAIGN_DIR / analysis / ANALYSIS_NAME。
 
 出力（既定は <解析フォルダ>/overlap_test/）
   overlap_map.png/.pdf        横軸 dt、縦軸 a、色 一致度（rho x 期待される極性の符号）。
-                              黒の実線は一致度 = +-RHO_MIN（Type 1 / 3 / 2 の境界）
-  overlap_examples.png/.pdf   合成波形の例。行が a、列が dt。灰色の帯は時間窓 tau +- T_w
-  overlap_results.csv         dt、a ごとの rho、t' - tau、極性、Type
+                              等高線は MAP_LEVELS（正と 0 は実線、負は点線。太さは全て同じ）で、
+                              値を線の上に書く。一致度が隣の格子点との間で跳ぶ所（JUMP_MIN）には線を引かない
+                              a = 0 に白の点線（上が R_B と同じ極性、下が逆の極性）
+  overlap_examples.png/.pdf   合成波形の例。行が a、列が dt。A-scan 図の拡大パネルと同じ描き方で、
+                              黒の実線が y(t)、赤の実線が最も合った位置 t' に置いた s(t - t')、
+                              灰色の帯が時間窓 [-T_w, T_w]、下端の黒いバーが t' を動かした範囲
+  overlap_results.csv         dt、a ごとの rho、最も合った t'（lag_best_ns）、t' = 0 での rho（rho_at_tau）、極性、Type
   overlap_threshold.csv       dt ごとに、Type 2 になる最小の |a|（同じ極性 / 逆の極性）
   overlap_settings.json       設定と要約
 """
@@ -62,11 +69,22 @@ import matplotlib.pyplot as plt        # noqa: E402
 from matplotlib.lines import Line2D    # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 
-VERSION = "1.0.0"
-COLOR_RB = "dimgray"       # R_B（dark gray）
-COLOR_RC = "tab:blue"      # R_C（blue）
-COLOR_SUM = "tab:red"      # 合成波形（red）
-COLOR_WINDOW = "0.88"      # 時間窓（light gray）
+VERSION = "1.1.3"
+# 波形の例の図は analyze_polarity.py の A-scan 図（拡大パネル）と同じ描き方
+COLOR_SUM = "k"            # 合成波形 y(t)（black）
+COLOR_FIT = "r"            # 最も合った位置に置いた送信波形 s(t - t')（red）
+COLOR_WINDOW = "0.9"       # 時間窓（light gray）
+COLOR_LAG = "k"            # t' を動かした範囲（下端の黒いバー）
+# 極性マップの等高線の値（±RHO_MIN が Type の境界）と線の太さ
+MAP_LEVELS = [-0.9, -0.5, 0.0, 0.5, 0.9]
+MAP_LW = 1.2
+# 隣の格子点との score の差がこれを超えたら「跳び」とみなし、そこには等高線を引かない。
+# ncc_v02 の刻み（dt 0.01 ns、a 0.01）では、滑らかな所の差は 99.9% が 0.03 以下、跳びは 0.2 を超える
+JUMP_MIN = 0.2
+# 等高線の値を書く位置（dt [ns], a）。書かない値は空のリスト、無い値は matplotlib が自動で置く。
+# 範囲や閾値を変えたときは位置を見直す
+MAP_LABEL_POS = {0.9: [(1.45, 0.55), (1.0, -0.88)], 0.5: [(1.15, 1.25)], -0.5: [(1.25, 1.73)],
+                 -0.9: [(0.2, -1.1)]}
 
 
 def parse_args(argv=None):
@@ -249,29 +267,54 @@ def plot_map(delays_ns, amps, score, rho_min, out: Path, formats):
     cmap.set_bad("0.6")
     pm = ax.pcolormesh(edges(delays_ns), edges(amps), np.ma.masked_invalid(score.T), cmap=cmap,
                        vmin=-1, vmax=1, shading="flat", rasterized=True)
-    ax.contour(delays_ns, amps, score.T, levels=[-rho_min, rho_min], colors="k", linewidths=1.5,
-               linestyles="solid")
-    ax.axhline(0.0, color="k", lw=0.8, ls=":")
+    # 等高線: MAP_LEVELS。正と 0 は実線、負は点線。太さは全て MAP_LW。
+    # score が隣の格子点との間で跳ぶ所（|差| > JUMP_MIN）は、その値が実際には現れないので線を引かない:
+    # 跳びの両側の格子点を等高線の計算から外す（色はそのまま）。値は線の上に書く（線を中断する）
+    z = jump_masked(score)
+    for lev in MAP_LEVELS:
+        if not (np.nanmin(z) < lev < np.nanmax(z)):
+            continue
+        ls = "dotted" if lev < 0 else "solid"
+        cs = ax.contour(delays_ns, amps, z.T, levels=[lev], colors="k", linewidths=MAP_LW, linestyles=ls)
+        text = f"{lev:g}".replace("-", "−")          # 目盛りと同じマイナス記号
+        pos = MAP_LABEL_POS.get(lev)
+        if pos is None:                                    # 位置の指定がなければ matplotlib が置く
+            ax.clabel(cs, inline=True, inline_spacing=8, fmt={lev: text})
+        elif pos:                                          # 空のリストなら値を書かない
+            ax.clabel(cs, inline=True, inline_spacing=8, fmt={lev: text}, manual=pos)
+    # a = 0（上が R_B と同じ極性、下が逆の極性）に白の点線
+    ax.axhline(0.0, color="w", lw=MAP_LW, ls="dotted")
     ax.set_xlabel(r"Delay of $R_{\rm C}$, $\Delta t$ (ns)")
     ax.set_ylabel(r"Amplitude ratio $a$")
-    ax.text(0.98, 0.97, "Same polarity", transform=ax.transAxes, ha="right", va="top",
-            bbox=dict(fc="w", ec="none", alpha=0.8, pad=2))
-    ax.text(0.98, 0.03, "Opposite polarity", transform=ax.transAxes, ha="right", va="bottom",
-            bbox=dict(fc="w", ec="none", alpha=0.8, pad=2))
     cb = fig.colorbar(pm, ax=ax, ticks=[-1, -rho_min, 0, rho_min, 1])
     cb.set_label("Agreement score")
-    for v in (-rho_min, rho_min):
-        cb.ax.axhline(v, color="k", lw=1.5)
+    for lev in MAP_LEVELS:
+        cb.ax.axhline(lev, color="k", ls="dotted" if lev < 0 else "solid", lw=MAP_LW)
     save(fig, out, formats)
+
+
+def jump_masked(score: np.ndarray) -> np.ndarray:
+    """隣の格子点との差が JUMP_MIN を超える所（跳び）の両側の点を NaN にした score を返す（等高線用）"""
+    z = score.astype(float).copy()
+    bad = ~np.isfinite(z)
+    d0 = np.abs(np.diff(score, axis=0)) > JUMP_MIN
+    d1 = np.abs(np.diff(score, axis=1)) > JUMP_MIN
+    bad[:-1, :] |= d0
+    bad[1:, :] |= d0
+    bad[:, :-1] |= d1
+    bad[:, 1:] |= d1
+    z[bad] = np.nan
+    return z
 
 
 def plot_examples(syn: Synth, ex_dt_ns, ex_a, rho_min, transmitted, expected, out: Path, formats):
     nr, nc = len(ex_a), len(ex_dt_ns)
     fig, axes = plt.subplots(nr, nc, figsize=(3.2 * nc + 1.2, 2.4 * nr + 1.0), sharex=True, sharey=True,
                              squeeze=False)
-    t_ns = (syn.t - syn.tau) * 1e9
+    t_ns = (syn.t - syn.tau) * 1e9          # 合成計算の時間軸 t（R_B の主ピーク = 0）
     c1 = syn.wave(0.0)
     tw = syn.t_w_s * 1e9
+    lag = syn.lag_max_s * 1e9
     xlim = (-tw - 0.4, max(ex_dt_ns) + syn.tpl.t_rel[-1] * 1e9 + 0.3)
     for i, a in enumerate(ex_a):
         for j, dly in enumerate(ex_dt_ns):
@@ -283,10 +326,12 @@ def plot_examples(syn: Synth, ex_dt_ns, ex_a, rho_min, transmitted, expected, ou
             typ, _ = pc.classify(rho_best=r.rho_best, observed=obs, expected=expected, overlap=False,
                                  out_of_range=r.out_of_range, rho_min=rho_min)
             ax.axvspan(-tw, tw, color=COLOR_WINDOW, lw=0, zorder=0)
-            ax.axhline(0, color="0.6", lw=0.6, zorder=1)
-            ax.plot(t_ns, c1, color=COLOR_RB, lw=1.2, ls="--", zorder=2)
-            ax.plot(t_ns, c2, color=COLOR_RC, lw=1.2, ls=":", zorder=2)
-            ax.plot(t_ns, y, color=COLOR_SUM, lw=2.0, zorder=3)
+            ax.axvspan(-lag, lag, ymin=0, ymax=0.04, color=COLOR_LAG, lw=0, zorder=1)
+            ax.axvline(0.0, color="0.3", ls="--", lw=1.0, zorder=1)
+            ax.plot(t_ns, y, color=COLOR_SUM, lw=1.3, zorder=2)
+            if np.isfinite(r.rho_best):        # 最も合った t' に、最小二乗の倍率で置いた s(t - t')
+                ax.plot((syn.tpl.t_rel + r.lag_best_s) * 1e9, r.amplitude_ls * syn.tpl.s,
+                        color=COLOR_FIT, lw=1.3, alpha=0.9, zorder=3)
             ax.text(0.97, 0.05, f"$\\rho$ = {r.rho_best:+.2f}\nType {typ}", transform=ax.transAxes,
                     ha="right", va="bottom")
             ax.set_xlim(*xlim)
@@ -296,12 +341,12 @@ def plot_examples(syn: Synth, ex_dt_ns, ex_a, rho_min, transmitted, expected, ou
                 ax.set_ylabel(f"$a$ = {a:+g}")
     ymax = max(1.0 + max(abs(a) for a in ex_a), 1.2)
     axes[0, 0].set_ylim(-ymax, ymax)
-    fig.supxlabel(r"$t - \tau$ (ns)", fontsize=figure_style.FS_LABEL)
+    fig.supxlabel(r"$t$ (ns)", fontsize=figure_style.FS_LABEL)
     fig.supylabel("Normalized amplitude", fontsize=figure_style.FS_LABEL)
-    handles = [Line2D([], [], color=COLOR_RB, lw=1.2, ls="--", label=r"$R_{\rm B}$"),
-               Line2D([], [], color=COLOR_RC, lw=1.2, ls=":", label=r"$R_{\rm C}$"),
-               Line2D([], [], color=COLOR_SUM, lw=2.0, label="Sum"),
-               Patch(color=COLOR_WINDOW, label="Time window")]
+    handles = [Line2D([], [], color=COLOR_SUM, lw=1.3, label="y(t)"),
+               Line2D([], [], color=COLOR_FIT, lw=1.3, alpha=0.9, label="s(t - t')"),
+               Patch(color=COLOR_WINDOW, label="Time window"),
+               Patch(color=COLOR_LAG, label="Range of $t'$")]
     fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, bbox_to_anchor=(0.5, 1.0))
     fig.tight_layout()
     save(fig, out, formats)
@@ -397,7 +442,8 @@ def main(argv=None):
     meta = dict(
         script=dict(name=Path(__file__).name, version=VERSION),
         analysis_dir=str(adir), created=datetime.now().astimezone().isoformat(timespec="seconds"),
-        model="y(t) = s(t - tau) + a s(t - tau - dt); R_CL and R_CR combined; expected polarity of R_B = transmitted",
+        model="y(t) = s(t) + a s(t - dt); t = 0 at the main peak of R_B; R_CL' and R_CR' combined; "
+              "expected polarity of R_B = transmitted",
         transmitted_polarity=hyphen(transmitted), t_w_s=t_w_s, lag_max_s=lag_max_s, rho_min=rho_min,
         grid=dict(dt_ns=[float(delays_ns[0]), float(delays_ns[-1]), args.dt_step],
                   a=[float(amps[0]), float(amps[-1]), args.a_step]),
