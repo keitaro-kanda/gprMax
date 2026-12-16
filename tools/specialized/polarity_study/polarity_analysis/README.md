@@ -192,6 +192,17 @@ python echo_overlap_test.py .../analysis/ncc_v02 --example-a 1.5 -1.5 --example-
 オプション: `--dt-max 3 --dt-step 0.01`（ns）、`--a-max 2 --a-step 0.01`、`--example-dt`、`--example-a`、
 `--check 200`（無作為に選んだ組で `ncc_face` / `classify` を直接呼んで照合する）、`--out`、`--formats`。
 
+**t′ の範囲を変えた結果（自動で追加）**
+
+* 1 回の実行で、既定の結果（`overlap_test/`、t′ の範囲は analysis_settings.json の値）に加えて、
+  t′ を動かす範囲だけを変えた結果を、スクリプト冒頭の `LAG_MAX_EXTRA_NS`（既定 `[0.2, 0.8]` ns）の値ごとに作る。
+  時間窓 T_w と閾値は変えない。出力は同じ階層の `overlap_test_lag0.20/`、`overlap_test_lag0.80/`（中身は同じ 5 種類のファイル）。
+  `--out` を指定したときは、そのフォルダ名に `_lag{値}` を付けたフォルダを同じ階層に作る。
+* 既定と同じ値は作らない。`LAG_MAX_EXTRA_NS = []` にすると既定の結果だけを作る。
+* 極性マップの等高線の値は、`MAP_LABEL_POS` が既定の設定に合わせてあるので、t′ の範囲を変えた結果では自動で置く。
+* 送信波形の自己相関が最初に 0 になる時間（0.47 ns）より広い値では、ずれた位置の山で逆符号に合う判定が起きうる（ターミナルに注意を出す）。
+* overlap_settings.json の `lag_max_overridden` と `lag_max_s_in_analysis_settings` に、変えたことと元の値を記録する。
+
 出力（`<解析フォルダ>/overlap_test/`）
 
 | ファイル | 内容 |

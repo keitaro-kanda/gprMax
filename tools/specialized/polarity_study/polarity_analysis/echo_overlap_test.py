@@ -20,6 +20,8 @@ echo_overlap_test.py  --  エコーの重なりによる極性の変化の検証
 
 判定は実際の解析と同じ設定（時間窓 [-T_w, T_w]、|t'| <= LAG_MAX、|rho| < RHO_MIN は Type 3）。
 T_w、LAG_MAX、RHO_MIN は analysis_settings.json の値を使う。
+あわせて、t' を動かす範囲だけを LAG_MAX_EXTRA_NS の各値に変えた結果も、別のフォルダに自動で作る
+（時間窓 T_w と閾値は変えない）。Type の境界が t' の範囲で決まっているかを確かめるため。
 （コードの内部では、時間軸の途中の標本 tau を t = 0 として計算している。結果は同じ）
 
     python echo_overlap_test.py [解析フォルダ] [--out DIR] [--dt-max 3] [--dt-step 0.01]
@@ -41,6 +43,9 @@ analyze_polarity.py の CAMPAIGN_DIR / analysis / ANALYSIS_NAME。
   overlap_results.csv         dt、a ごとの rho、最も合った t'（lag_best_ns）、t' = 0 での rho（rho_at_tau）、極性、Type
   overlap_threshold.csv       dt ごとに、Type 2 になる最小の |a|（同じ極性 / 逆の極性）
   overlap_settings.json       設定と要約
+
+t' の範囲を変えた結果は、LAG_MAX_EXTRA_NS の値ごとに、出力フォルダと同じ階層の
+<出力フォルダ名>_lag{値 ns}/（例 overlap_test_lag0.20/、overlap_test_lag0.80/）に同じ 5 種類のファイルを書く。
 """
 from __future__ import annotations
 
@@ -70,7 +75,7 @@ import matplotlib.pyplot as plt        # noqa: E402
 from matplotlib.lines import Line2D    # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 
-VERSION = "1.1.4"
+VERSION = "1.3.0"
 # 波形の例の図は analyze_polarity.py の A-scan 図（拡大パネル）と同じ描き方
 COLOR_SUM = "k"            # 合成波形 y(t)（black）
 COLOR_FIT = "r"            # 最も合った位置に置いた送信波形 s(t - t')（red）
@@ -90,6 +95,10 @@ JUMP_MIN = 0.2
 # 範囲や閾値を変えたときは位置を見直す
 MAP_LABEL_POS = {0.9: [(1.45, 0.55), (1.0, -0.88)], 0.5: [(1.15, 1.25)], -0.5: [(1.25, 1.73)],
                  -0.9: [(0.2, -1.1)]}
+# 既定の結果に加えて自動で作る、t' を動かす範囲 [ns]（時間窓 T_w と閾値は変えない）。
+# 送信波形の自己相関が最初に 0 になる時間（ncc_v02 で 0.47 ns）より広い値では、ずれた位置の山で
+# 逆符号に合う判定が起きうる。空のリストにすると既定の結果だけを作る
+LAG_MAX_EXTRA_NS = [0.2, 0.8]
 
 
 def parse_args(argv=None):
@@ -266,7 +275,7 @@ def edges(v: np.ndarray) -> np.ndarray:
     return np.concatenate([[v[0] - d[0] / 2], v[:-1] + d / 2, [v[-1] + d[-1] / 2]])
 
 
-def plot_map(delays_ns, amps, score, rho_min, out: Path, formats):
+def plot_map(delays_ns, amps, score, rho_min, out: Path, formats, label_pos=None):
     fig, ax = plt.subplots(figsize=(8.5, 6.5))
     cmap = plt.get_cmap("RdBu_r").copy()
     cmap.set_bad("0.6")
@@ -282,7 +291,7 @@ def plot_map(delays_ns, amps, score, rho_min, out: Path, formats):
         ls = "dotted" if lev < 0 else "solid"
         cs = ax.contour(delays_ns, amps, z.T, levels=[lev], colors="k", linewidths=MAP_LW, linestyles=ls)
         text = f"{lev:g}".replace("-", "−")          # 目盛りと同じマイナス記号
-        pos = MAP_LABEL_POS.get(lev)
+        pos = (MAP_LABEL_POS if label_pos is None else label_pos).get(lev)
         if pos is None:                                    # 位置の指定がなければ matplotlib が置く
             ax.clabel(cs, inline=True, inline_spacing=8, fmt={lev: text})
         elif pos:                                          # 空のリストなら値を書かない
@@ -291,8 +300,6 @@ def plot_map(delays_ns, amps, score, rho_min, out: Path, formats):
     ax.axhline(0.0, color="w", lw=MAP_LW, ls="dotted")
     ax.set_xlabel(r"Delay of $R_{\rm C}$, $\Delta t$ (ns)")
     ax.set_ylabel(r"Amplitude ratio $a$")
-    ax.grid(visible=True, which="major", color="0.8", lw=0.5, ls=":")
-    ax.minorticks_on()
     cb = fig.colorbar(pm, ax=ax, ticks=[-1, -rho_min, 0, rho_min, 1])
     cb.set_label("Agreement score")
     for lev in MAP_LEVELS:
@@ -369,9 +376,24 @@ def plot_examples(syn: Synth, ex_dt_ns, ex_a, rho_min, transmitted, expected, ou
 def main(argv=None):
     args = parse_args(argv)
     adir = args.analysis_dir
-    out = args.out or (adir / "overlap_test")
-    out.mkdir(parents=True, exist_ok=True)
     tpl, t_w_s, lag_max_s, rho_min, settings = load_inputs(adir)
+    out = args.out or (adir / "overlap_test")
+    # 既定: analysis_settings.json の設定（t' の範囲も含む）
+    run_one(args, adir, out, tpl, t_w_s, lag_max_s, rho_min, settings, lag_override=False)
+    # t' の範囲だけを変えた結果を、同じ階層の別フォルダに追加する
+    lag0 = tpl.first_zero_of_autocorrelation_s()
+    for lag_ns in LAG_MAX_EXTRA_NS:
+        if math.isclose(lag_ns * 1e-9, lag_max_s, rel_tol=1e-6):
+            continue                      # 既定と同じ値は作らない
+        if lag_ns * 1e-9 > lag0:
+            print(f"note: lag max {lag_ns:g} ns is wider than the first zero of the template autocorrelation "
+                  f"({lag0*1e9:.2f} ns); a side lobe can be matched with the opposite sign")
+        run_one(args, adir, out.parent / f"{out.name}_lag{lag_ns:.2f}", tpl, t_w_s, lag_ns * 1e-9, rho_min,
+                settings, lag_override=True)
+
+
+def run_one(args, adir: Path, out: Path, tpl, t_w_s, lag_max_s, rho_min, settings, lag_override: bool):
+    out.mkdir(parents=True, exist_ok=True)
     transmitted = tpl.polarity            # 例 NPN
     expected = transmitted                # R_B の期待される極性 = 送信波形と同じ
 
@@ -446,7 +468,9 @@ def main(argv=None):
               f"min score = {v['min_score']:+.3f}{extra}")
 
     # ---- 図
-    plot_map(delays_ns, amps, score, rho_min, out / "overlap_map", args.formats)
+    # 等高線の値の位置（MAP_LABEL_POS）は既定の設定に合わせてあるので、t' の範囲を変えたときは自動で置く
+    plot_map(delays_ns, amps, score, rho_min, out / "overlap_map", args.formats,
+             label_pos={} if lag_override else None)
     plot_examples(syn, args.example_dt, args.example_a, rho_min, transmitted, expected,
                   out / "overlap_examples", args.formats)
 
@@ -456,6 +480,8 @@ def main(argv=None):
         model="y(t) = s(t) + a s(t - dt); t = 0 at the main peak of R_B; R_CL' and R_CR' combined; "
               "expected polarity of R_B = transmitted",
         transmitted_polarity=hyphen(transmitted), t_w_s=t_w_s, lag_max_s=lag_max_s, rho_min=rho_min,
+        lag_max_overridden=lag_override,
+        lag_max_s_in_analysis_settings=float(settings["method"]["lag_max_s"]),
         grid=dict(dt_ns=[float(delays_ns[0]), float(delays_ns[-1]), args.dt_step],
                   a=[float(amps[0]), float(amps[-1]), args.a_step]),
         template_autocorrelation_first_zero_s=tpl.first_zero_of_autocorrelation_s(),
