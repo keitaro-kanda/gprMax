@@ -169,10 +169,20 @@ python plot_model_geometry.py /Volumes/.../polarity_v01 --cases rock_depth02m_H1
 
 ## エコーの重なりの検証（4 章）: `echo_overlap_test.py`
 
-底面のエコー R_B に角のエコー R_C（R_CL + R_CR をまとめたもの）が重なった合成波形
-y(t) = s(t − τ) + a·s(t − τ − Δt) を、2.5 節と同じ方法（`polarity_core.ncc_face` と同じ式）で判定する。
-a > 0 は同じ極性、a < 0 は逆の極性。R_B の期待される極性は送信波形と同じ（N-P-N）とする。
-送信波形と判定の設定（T_w、t′ の範囲、閾値）は解析フォルダの `traces.npz` と `analysis_settings.json` から読む。
+底面のエコー R_B に、上面の角から出て底面で反射した成分 R_CL'、R_CR' が重なった合成波形を、
+2.5 節と同じ方法（`polarity_core.ncc_face` と同じ式）で判定する。
+
+    y(t) = s(t) + a·s(t − Δt)
+
+* 時間軸 t は合成計算だけのもので、シミュレーションの時間軸（計算開始からの時刻）とは別。
+  R_B の主ピークを t = 0 とする（s(t) は主ピークが t = 0 になるように切り出してある）。
+* 第 1 項が R_B（振幅を 1 に規格化）。R_B の期待される極性は送信波形と同じ（N-P-N）とする。
+  期待される極性が P-N-P の場合（空洞の底面）は、全体の符号を反転するだけで結論は同じ。
+* 第 2 項が R_CL' + R_CR'。送受信点の間隔 0 m で反射体は左右対称なので、両者は同時に届く。
+  まとめて振幅比 a の 1 つの波とする。a > 0 は R_B と同じ極性、a < 0 は逆の極性。Δt（≥ 0）は R_B に対する遅れ。
+* 判定は実際の解析と同じ設定で、時間窓 [−T_w, T_w]、t′ の範囲 |t′| ≤ 0.45 ns、|ρ| < 0.5 は Type 3。
+  T_w、t′ の範囲、閾値と送信波形は、解析フォルダの `analysis_settings.json` と `traces.npz` から読む。
+* コードの内部では時間軸の途中に原点を置いて計算している（結果は同じ）。図の横軸ラベルは今は `t − τ` で、この t と同じもの。
 
 ```bash
 python echo_overlap_test.py .../analysis/ncc_v02            # 数秒
@@ -187,7 +197,7 @@ python echo_overlap_test.py .../analysis/ncc_v02 --example-a 1.5 -1.5 --example-
 | ファイル | 内容 |
 |---|---|
 | `overlap_map.png/.pdf` | 横軸 Δt、縦軸 a、色 一致度。黒の実線は一致度 = ±0.5（Type の境界） |
-| `overlap_examples.png/.pdf` | 合成波形の例（行 a、列 Δt）。灰色の帯は時間窓 τ ± T_w |
-| `overlap_results.csv` | Δt、a ごとの ρ、t′ − τ、τ での ρ、一致度、極性、Type |
+| `overlap_examples.png/.pdf` | 合成波形の例（行 a、列 Δt）。灰色の帯は時間窓 [−T_w, T_w] |
+| `overlap_results.csv` | Δt、a ごとの ρ、最も合った t′（`lag_best_ns`）、t′ = 0 での ρ（`rho_at_tau`）、一致度、極性、Type |
 | `overlap_threshold.csv` | Δt ごとに、Type 2 になる最小の \|a\|（同じ極性 / 逆の極性） |
 | `overlap_settings.json` | 設定、ncc_face との照合結果、要約 |
