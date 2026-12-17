@@ -36,12 +36,14 @@ waveguide_profile.py  --  反射体の中を下向きに進む波の横方向の
 delta_t（計算開始から送信波形の主ピークが波源を出るまでの時間）は冒頭の定数 DELTA_T_NS。
 
 出力（<geometry.vti のフォルダ>/waveguide_profile/）
-  profile.png/.pdf          深さごとのパネル。上段：線形の縦軸、下段：対数の縦軸。
-                            黒の実線がシミュレーション、red の破線が平板導波路の基本モード、dark gray の帯が反射体
+  profile.png/.pdf          深さごとの列。上段：t_d に一番近いスナップショット（Ez を各パネルの最大値で規格化。
+                            blue-white-red、黒の細線が反射体の輪郭、黒の破線が分布をとった深さ）。
+                            下段：横方向の分布（黒の実線がシミュレーション、red の破線が平板導波路の基本モード、
+                            dark gray の帯が反射体）。上下の横軸は反射体の中心からの水平距離で共通
   profiles.csv              深さ、アンテナからの水平距離、規格化した包絡線の最大値、モデルの値
   profile_summary.json      ケース、寸法、誘電率、周波数、深さごとの時間帯、当てはめた減衰の距離とモデルの 1/gamma
 
-図にはグリッド線と補助目盛りを描く（figure_style.py）。
+図にはグリッド線と補助目盛りを描く（figure_style.py）。スナップショットのパネルはグリッド線なし。
 """
 from __future__ import annotations
 
@@ -68,13 +70,14 @@ import matplotlib.pyplot as plt        # noqa: E402
 from scipy.optimize import brentq      # noqa: E402
 from scipy.signal import hilbert, resample   # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 # =============================================================================
 # 設定
 # =============================================================================
 DEPTH_FRACTIONS = [0.25, 0.50, 0.75]   # 反射体の上面からの深さ（高さに対する割合）
 MARGIN_M = 0.5                          # 側面の外側に見る範囲 [m]
 GATE_NS = 1.5                           # 下向きの波の到達時刻の前後に見る時間 [ns]（判定の時間窓 T_w と同じ）
+SNAP_MARGIN_Y_M = 0.3                   # スナップショットの図で、反射体の上面の上と底面の下に描く範囲 [m]
 PAD_NS = 4.0                            # 包絡線を求める時系列の、時間帯の前後の余白 [ns]
 UPSAMPLE = 10                           # 時系列の補間の倍率
 FREQ_HZ = 490e6                         # モデルの周波数（送信波形のスペクトルのピーク）
@@ -237,6 +240,7 @@ def main():
     sx, sy = s0.x(), s0.y()
     cols = np.flatnonzero(np.abs(sx - xc) <= w / 2 + MARGIN_M)
     xrel = sx[cols] - xc
+    snap_rows = np.flatnonzero((sy >= yb - SNAP_MARGIN_Y_M) & (sy <= yt + SNAP_MARGIN_Y_M))   # スナップショットの図の行
     print(f"snapshots: {len(snaps)} files in {snap_dir.name}, {times[0]:g}-{times[-1]:g} ns, "
           f"spacing {s0.spacing[0]*100:g} cm")
 
@@ -277,7 +281,10 @@ def main():
                                               for k, v in fit_decay(xrel, amp, w, FIT_DECAY_LENGTHS / gamma).items()}
             info["model_decay_length_cm"] = 100 / gamma
             info["model_amplitude_at_side"] = math.cos(kx * w / 2)
-        results.append(dict(info=info, x=xrel, amp=amp))
+        k_snap = int(np.argmin(np.abs(times - t_d)))               # t_d に一番近いスナップショット
+        img = Snapshot(snaps[k_snap]).ez_rows(snap_rows, cols)      # [y, x]
+        info["snapshot_for_figure"] = dict(file=snaps[k_snap].name, time_ns=float(times[k_snap]))
+        results.append(dict(info=info, x=xrel, amp=amp, img=img, t_snap=float(times[k_snap])))
         note = "  NOTE: the wave through the regolith beside the target arrives within the gate" if reg_in_gate else ""
         fd = info.get("fitted_decay_length_cm", {})
         print(f"  depth {z:.3f} m ({frac:.0%}): t_d = {t_d:.2f} ns (regolith {t_reg:.2f} ns), "
@@ -286,29 +293,39 @@ def main():
         return 1
 
     # 図
+    from matplotlib.patches import Rectangle
     nc = len(results)
-    fig, axes = plt.subplots(2, nc, figsize=(5.0 * nc, 9.0), sharex=True, squeeze=False)
     xm = np.linspace(xrel.min(), xrel.max(), 600)
-    for k, (r, col) in enumerate(zip(results, DEPTH_COLORS)):
-        for row_i, ax in enumerate(axes[:, k]):
-            ax.axvspan(-w / 2, w / 2, color="0.3", alpha=0.15, lw=0,
-                       label="Void" if eps_t < eps_b else tname.capitalize())
-            ax.plot(r["x"], r["amp"], color="k", lw=1.6, label="Simulation")
-            if mode:
-                ax.plot(xm, mode_shape(xm, w, kx, gamma), color="r", ls="--", lw=1.6, label="Guided mode")
-            if row_i == 1:
-                ax.set_yscale("log")
-                ax.set_ylim(1e-2, 2)
-                ax.set_xlabel("Distance from target centre (m)")
-            else:
-                ax.set_ylim(0, 1.3)
-                ax.set_title(f"z = {r['info']['depth_m']:.2f} m ({r['info']['fraction']:.0%})")
-    axes[0, 0].set_ylabel("Normalized envelope")
+    zimg = y_surf - sy[snap_rows]                                   # 地表からの深さ
+    dxs = s0.spacing[0]
+    ext = [xrel.min() - dxs / 2, xrel.max() + dxs / 2, zimg.max() + dxs / 2, zimg.min() - dxs / 2]
+    ratio = (ext[2] - ext[3]) / (ext[1] - ext[0])                   # スナップショットの縦横比（縦横の縮尺をほぼ同じにする）
+    fig, axes = plt.subplots(2, nc, figsize=(5.0 * nc, 4.0 * ratio + 5.6), sharex="col", squeeze=False,
+                             layout="constrained", gridspec_kw=dict(height_ratios=[ratio, 1.0]))
+    im = None
+    for k, r in enumerate(results):
+        a0, a1 = axes[0, k], axes[1, k]
+        vmax = float(np.abs(r["img"]).max()) or 1.0
+        im = a0.imshow(r["img"][::-1] / vmax, extent=ext,          # 行は y の小さい順なので上下を反転
+                       cmap="bwr", vmin=-1, vmax=1, origin="upper", interpolation="nearest")
+        a0.add_patch(Rectangle((-w / 2, d_top), w, h, fill=False, edgecolor="k", lw=1.0))
+        a0.axhline(r["info"]["depth_m"], color="k", ls="--", lw=1.4)
+        a0.set_aspect("auto")
+        a0.grid(False)
+        a0.set_title(f"z = {r['info']['depth_m']:.2f} m ({r['info']['fraction']:.0%}), t = {r['t_snap']:g} ns")
+        a1.axvspan(-w / 2, w / 2, color="0.3", alpha=0.15, lw=0,
+                   label="Void" if eps_t < eps_b else tname.capitalize())
+        a1.plot(r["x"], r["amp"], color="k", lw=1.6, label="Simulation")
+        if mode:
+            a1.plot(xm, mode_shape(xm, w, kx, gamma), color="r", ls="--", lw=1.6, label="Guided mode")
+        a1.set_ylim(0, 1.3)
+        a1.set_xlabel("Distance from target centre (m)")
+    axes[0, 0].set_ylabel("Depth (m)")
     axes[1, 0].set_ylabel("Normalized envelope")
-    axes[0, 0].legend(loc="upper right", frameon=False)
-    fig.tight_layout()
-    for ext in FORMATS:
-        fig.savefig((out / "profile").with_suffix("." + ext), dpi=200, bbox_inches="tight")
+    axes[1, 0].legend(loc="upper right", frameon=False)
+    fig.colorbar(im, ax=axes[0, :].tolist(), label="Normalized Ez", shrink=0.8)
+    for ext_ in FORMATS:
+        fig.savefig((out / "profile").with_suffix("." + ext_), dpi=200, bbox_inches="tight")
     plt.close(fig)
 
     with open(out / "profiles.csv", "w", newline="", encoding="utf-8") as fh:
