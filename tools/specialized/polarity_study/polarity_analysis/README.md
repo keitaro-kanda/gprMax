@@ -12,6 +12,7 @@
 | `plot_polarity_maps.py` | 段階 2。csv だけを読み、まとめの図を描く（数秒） |
 | `polarity_core.py` | 判定の計算（送信波形の切り出し、規格化相互相関、分類） |
 | `ask_input.py` | 各スクリプトの選択肢を実行時に input() で尋ねる小さな関数 |
+| `overlap_custom.json` | `echo_overlap_test.py` で合成波形を描く a と Δt の指定（a ごとのグループ） |
 | `waveguide_phase.py` | エコーの位相の推定と、導波路モデルとの比較（考察：導波路の検証 (a)） |
 | `waveguide_profile.py` | スナップショットから、反射体の中を下向きに進む波の横方向の分布を求め、導波路のモードと比べる（考察：導波路の検証 (d)） |
 
@@ -221,7 +222,7 @@ python echo_overlap_test.py     # 解析フォルダを尋ねる（Enter で CAM
 
 * 1 回の実行で、既定の結果（`overlap_test/`、t′ の範囲は analysis_settings.json の値）に加えて、
   t′ を動かす範囲だけを変えた結果を、スクリプト冒頭の `LAG_MAX_EXTRA_NS`（既定 `[0.2, 0.8]` ns）の値ごとに作る。
-  時間窓 T_w と閾値は変えない。出力は同じ階層の `overlap_test_lag0.20/`、`overlap_test_lag0.80/`（中身は同じ 5 種類のファイル）。
+  時間窓 T_w と閾値は変えない。出力は同じ階層の `overlap_test_lag0.20/`、`overlap_test_lag0.80/`（中身は同じ種類のファイル）。
   `OUT_DIR` を指定したときは、そのフォルダ名に `_lag{値}` を付けたフォルダを同じ階層に作る。
 * 既定と同じ値は作らない。`LAG_MAX_EXTRA_NS = []` にすると既定の結果だけを作る。
 * 極性マップの等高線の値は、`MAP_LABEL_POS` が既定の設定に合わせてあるので、t′ の範囲を変えた結果では自動で置く。
@@ -237,6 +238,28 @@ python echo_overlap_test.py     # 解析フォルダを尋ねる（Enter で CAM
 | `overlap_results.csv` | Δt、a ごとの ρ、最も合った t′（`lag_best_ns`）、t′ = 0 での ρ（`rho_at_tau`）、一致度、極性、Type |
 | `overlap_threshold.csv` | Δt ごとに、Type 2 になる最小の \|a\|（同じ極性 / 逆の極性） |
 | `overlap_settings.json` | 設定、ncc_face との照合結果、要約 |
+| `custom/overlap_custom_a{a}.png/.pdf` | 指定した a と Δt の合成波形。a ごとに 1 枚で、1 行に Δt の数だけパネルを並べる（高さは固定、横幅はパネルの数に比例）。描き方と中身は `overlap_examples` と同じ。ファイル名の a は小数点を p にする（例 a = −1.5 は `overlap_custom_a-1p50`） |
+| `custom/overlap_custom.csv` | 指定した a、Δt ごとの ρ、最も合った t′、t′ = 0 での ρ、一致度、極性、Type |
+
+**指定した a と Δt の合成波形（`overlap_custom.json`）**
+
+* スクリプトと同じフォルダの `overlap_custom.json` に、a ごとのグループを書く。1 つの a に指定する Δt の数は自由。
+  ファイルが無ければ、注意を表示してこの出力だけを飛ばす（実行時の質問は増えない）。
+
+```json
+{
+  "groups": [
+    {"a": -1.5, "delta_t_ns": [0.2, 0.45, 0.52]},
+    {"a": 1.8, "delta_t_ns": [1.2, 1.25, 1.3, 1.35]},
+    {"a": -1.0, "delta_t_ns": [1.0]}
+  ]
+}
+```
+
+* 図と csv は出力フォルダの中のサブフォルダ `custom/`（`CUSTOM_SUBDIR`）にまとめる。既定の結果と、t′ の範囲を変えた各フォルダ（`overlap_test_lag0.20/` など）の両方に出す。
+* 縦軸の範囲は ±(1 + |a|)（最低 ±1.2）、横軸の右端はそのグループの最大の Δt に合わせる。図の高さは `CUSTOM_FIG_H`（3.4 in）。
+* Δt はマップの範囲（`DT_MAX_NS`）を超えてもよい（合成計算の範囲を広げる）。同じ a を 2 回書くと、後の図で上書きされる。
+* パネルを描く部分は `overlap_examples` と共通の関数（`draw_example`）にした。`overlap_examples` の図と csv は前の版と同じ。
 
 ## エコーの位相と導波路モデル（考察）: `waveguide_phase.py`
 

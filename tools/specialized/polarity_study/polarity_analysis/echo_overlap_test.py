@@ -42,9 +42,18 @@ T_w、LAG_MAX、RHO_MIN は analysis_settings.json の値を使う。
   overlap_results.csv         dt、a ごとの rho、最も合った t'（lag_best_ns）、t' = 0 での rho（rho_at_tau）、極性、Type
   overlap_threshold.csv       dt ごとに、Type 2 になる最小の |a|（同じ極性 / 逆の極性）
   overlap_settings.json       設定と要約
+  custom/overlap_custom_a{a}.png/.pdf  指定した a と dt の合成波形（a ごとに 1 枚。1 行に dt の数だけパネルを並べる）。
+                              ファイル名の a は小数点を p にする（例 a = -1.5 は overlap_custom_a-1p50）。
+                              描き方と中身は overlap_examples と同じ。指定はスクリプトと同じフォルダの
+                              overlap_custom.json（無ければ作らない）
+  custom/overlap_custom.csv   指定した a、dt ごとの rho、最も合った t'、t' = 0 での rho、一致度、極性、Type
 
 t' の範囲を変えた結果は、LAG_MAX_EXTRA_NS の値ごとに、出力フォルダと同じ階層の
-<出力フォルダ名>_lag{値 ns}/（例 overlap_test_lag0.20/、overlap_test_lag0.80/）に同じ 5 種類のファイルを書く。
+<出力フォルダ名>_lag{値 ns}/（例 overlap_test_lag0.20/、overlap_test_lag0.80/）に同じファイルを書く。
+
+overlap_custom.json の書き方（a ごとのグループ。dt の数は自由）
+  {"groups": [{"a": -1.5, "delta_t_ns": [0.2, 0.45, 0.52]},
+              {"a": 1.8, "delta_t_ns": [1.2, 1.3]}]}
 
 図にはグリッド線と補助目盛りを描く。
 """
@@ -77,7 +86,7 @@ import matplotlib.pyplot as plt        # noqa: E402
 from matplotlib.lines import Line2D    # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 
-VERSION = "1.4.0"
+VERSION = "1.5.1"
 # 波形の例の図は analyze_polarity.py の A-scan 図（拡大パネル）と同じ描き方
 COLOR_SUM = "k"            # 合成波形 y(t)（black）
 COLOR_FIT = "r"            # 最も合った位置に置いた送信波形 s(t - t')（red）
@@ -109,6 +118,9 @@ EXAMPLE_DT_NS = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5]   # 波形の例の dt [ns]（
 EXAMPLE_A = [2.0, 1.0, -1.0, -2.0]                  # 波形の例の a（行）
 CHECK_N = 200                      # polarity_core.ncc_face と照合する (dt, a) の組の数（0 で照合しない）
 FORMATS = ["png", "pdf"]           # 出力形式
+CUSTOM_JSON = HERE / "overlap_custom.json"   # 指定した a と dt の合成波形の指定（スクリプトと同じフォルダ）
+CUSTOM_SUBDIR = "custom"           # その図と csv をまとめるサブフォルダ（出力フォルダの中）
+CUSTOM_FIG_H = 3.4                 # その図の高さ [in]（横幅はパネルの数に比例。1 枚あたり overlap_examples と同じ）
 
 
 def get_options() -> SimpleNamespace:
@@ -320,36 +332,56 @@ def jump_masked(score: np.ndarray) -> np.ndarray:
     return z
 
 
+def draw_example(ax, syn: Synth, a, dly, rho_min, transmitted, expected, xlim):
+    """合成波形 1 つのパネル（overlap_examples と overlap_custom で共通）。判定の結果を返す"""
+    t_ns = (syn.t - syn.tau) * 1e9          # 合成計算の時間軸 t（R_B の主ピーク = 0）
+    tw = syn.t_w_s * 1e9
+    lag = syn.lag_max_s * 1e9
+    c1 = syn.wave(0.0)
+    c2 = a * syn.wave(dly * 1e-9)
+    y = c1 + c2
+    r = pc.ncc_face(y, syn.dt, syn.tpl, syn.tau, syn.t_w_s, syn.lag_max_s)
+    obs = pc.observed_polarity(r.rho_best, transmitted)
+    typ, _ = pc.classify(rho_best=r.rho_best, observed=obs, expected=expected, overlap=False,
+                         out_of_range=r.out_of_range, rho_min=rho_min)
+    ax.axvspan(-tw, tw, color=COLOR_WINDOW, lw=0, zorder=0)
+    ax.axvspan(-lag, lag, ymin=0, ymax=0.04, color=COLOR_LAG, lw=0, zorder=1)
+    ax.axvline(0.0, color="0.3", ls="--", lw=1.0, zorder=1)
+    ax.plot(t_ns, c1, color=COLOR_RB, ls=LS_RB, lw=LW_PART, zorder=2)
+    ax.plot(t_ns, c2, color=COLOR_RC, ls=LS_RC, lw=LW_PART, zorder=2)
+    ax.plot(t_ns, y, color=COLOR_SUM, lw=1.3, zorder=3)
+    if np.isfinite(r.rho_best):        # 最も合った t' に、最小二乗の倍率で置いた s(t - t')
+        ax.plot((syn.tpl.t_rel + r.lag_best_s) * 1e9, r.amplitude_ls * syn.tpl.s,
+                color=COLOR_FIT, lw=1.3, alpha=0.9, zorder=4)
+    ax.text(0.97, 0.05, f"$\\rho$ = {r.rho_best:+.2f}\nType {typ}", transform=ax.transAxes,
+            ha="right", va="bottom")
+    ax.set_xlim(*xlim)
+    return r, obs, typ
+
+
+def example_legend(fig, ncol=6):
+    handles = [Line2D([], [], color=COLOR_SUM, lw=1.3, label="y(t)"),
+               Line2D([], [], color=COLOR_RB, ls=LS_RB, lw=LW_PART, label="s(t)"),
+               Line2D([], [], color=COLOR_RC, ls=LS_RC, lw=LW_PART, label=r"$R_{\rm C}$"),
+               Line2D([], [], color=COLOR_FIT, lw=1.3, alpha=0.9, label="s(t - t')"),
+               Patch(color=COLOR_WINDOW, label="Time window"),
+               Patch(color=COLOR_LAG, label="Range of $t'$")]
+    fig.legend(handles=handles, loc="lower center", ncol=ncol, frameon=False, bbox_to_anchor=(0.5, 1.0))
+
+
+def example_xlim(syn: Synth, dts_ns):
+    return (-syn.t_w_s * 1e9 - 0.4, max(dts_ns) + syn.tpl.t_rel[-1] * 1e9 + 0.3)
+
+
 def plot_examples(syn: Synth, ex_dt_ns, ex_a, rho_min, transmitted, expected, out: Path, formats):
     nr, nc = len(ex_a), len(ex_dt_ns)
     fig, axes = plt.subplots(nr, nc, figsize=(3.2 * nc + 1.2, 2.4 * nr + 1.0), sharex=True, sharey=True,
                              squeeze=False)
-    t_ns = (syn.t - syn.tau) * 1e9          # 合成計算の時間軸 t（R_B の主ピーク = 0）
-    c1 = syn.wave(0.0)
-    tw = syn.t_w_s * 1e9
-    lag = syn.lag_max_s * 1e9
-    xlim = (-tw - 0.4, max(ex_dt_ns) + syn.tpl.t_rel[-1] * 1e9 + 0.3)
+    xlim = example_xlim(syn, ex_dt_ns)
     for i, a in enumerate(ex_a):
         for j, dly in enumerate(ex_dt_ns):
             ax = axes[i, j]
-            c2 = a * syn.wave(dly * 1e-9)
-            y = c1 + c2
-            r = pc.ncc_face(y, syn.dt, syn.tpl, syn.tau, syn.t_w_s, syn.lag_max_s)
-            obs = pc.observed_polarity(r.rho_best, transmitted)
-            typ, _ = pc.classify(rho_best=r.rho_best, observed=obs, expected=expected, overlap=False,
-                                 out_of_range=r.out_of_range, rho_min=rho_min)
-            ax.axvspan(-tw, tw, color=COLOR_WINDOW, lw=0, zorder=0)
-            ax.axvspan(-lag, lag, ymin=0, ymax=0.04, color=COLOR_LAG, lw=0, zorder=1)
-            ax.axvline(0.0, color="0.3", ls="--", lw=1.0, zorder=1)
-            ax.plot(t_ns, c1, color=COLOR_RB, ls=LS_RB, lw=LW_PART, zorder=2)
-            ax.plot(t_ns, c2, color=COLOR_RC, ls=LS_RC, lw=LW_PART, zorder=2)
-            ax.plot(t_ns, y, color=COLOR_SUM, lw=1.3, zorder=3)
-            if np.isfinite(r.rho_best):        # 最も合った t' に、最小二乗の倍率で置いた s(t - t')
-                ax.plot((syn.tpl.t_rel + r.lag_best_s) * 1e9, r.amplitude_ls * syn.tpl.s,
-                        color=COLOR_FIT, lw=1.3, alpha=0.9, zorder=4)
-            ax.text(0.97, 0.05, f"$\\rho$ = {r.rho_best:+.2f}\nType {typ}", transform=ax.transAxes,
-                    ha="right", va="bottom")
-            ax.set_xlim(*xlim)
+            draw_example(ax, syn, a, dly, rho_min, transmitted, expected, xlim)
             if i == 0:
                 ax.set_title(f"$\\Delta t$ = {dly:g} ns")
             if j == 0:
@@ -358,15 +390,54 @@ def plot_examples(syn: Synth, ex_dt_ns, ex_a, rho_min, transmitted, expected, ou
     axes[0, 0].set_ylim(-ymax, ymax)
     fig.supxlabel(r"$t$ (ns)", fontsize=figure_style.FS_LABEL)
     fig.supylabel("Normalized amplitude", fontsize=figure_style.FS_LABEL)
-    handles = [Line2D([], [], color=COLOR_SUM, lw=1.3, label="y(t)"),
-               Line2D([], [], color=COLOR_RB, ls=LS_RB, lw=LW_PART, label="s(t)"),
-               Line2D([], [], color=COLOR_RC, ls=LS_RC, lw=LW_PART, label=r"$R_{\rm C}$"),
-               Line2D([], [], color=COLOR_FIT, lw=1.3, alpha=0.9, label="s(t - t')"),
-               Patch(color=COLOR_WINDOW, label="Time window"),
-               Patch(color=COLOR_LAG, label="Range of $t'$")]
-    fig.legend(handles=handles, loc="lower center", ncol=6, frameon=False, bbox_to_anchor=(0.5, 1.0))
+    example_legend(fig)
     fig.tight_layout()
     save(fig, out, formats)
+
+
+def load_custom():
+    """overlap_custom.json の [(a, [dt, ...]), ...]。無ければ None"""
+    if not CUSTOM_JSON.exists():
+        print(f"note: {CUSTOM_JSON.name} not found next to this script; overlap_custom is skipped")
+        return None
+    d = json.loads(CUSTOM_JSON.read_text(encoding="utf-8"))
+    groups = [(float(g["a"]), [float(v) for v in g["delta_t_ns"]]) for g in d.get("groups", [])
+              if len(g.get("delta_t_ns", [])) > 0]
+    return groups or None
+
+
+def plot_custom(syn: Synth, groups, rho_min, transmitted, expected, out_dir: Path, formats):
+    """a ごとに 1 枚（1 行、dt の数だけパネル）。描き方は overlap_examples と同じ。結果の行を返す"""
+    out_dir = out_dir / CUSTOM_SUBDIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sign_exp = 1.0 if expected == transmitted else -1.0
+    rows = []
+    for a, dts in groups:
+        nc = len(dts)
+        fig, axes = plt.subplots(1, nc, figsize=(3.2 * nc + 1.2, CUSTOM_FIG_H), sharex=True, sharey=True,
+                                 squeeze=False)
+        xlim = example_xlim(syn, dts)
+        for j, dly in enumerate(dts):
+            ax = axes[0, j]
+            r, obs, typ = draw_example(ax, syn, a, dly, rho_min, transmitted, expected, xlim)
+            ax.set_title(f"$\\Delta t$ = {dly:g} ns")
+            if j == 0:
+                ax.set_ylabel(f"$a$ = {a:+g}")
+            rows.append([f"{a:.4f}", f"{dly:.4f}", f"{r.rho_best:.5f}", f"{r.lag_best_s*1e9:.4f}",
+                         f"{r.rho_at_tau:.5f}", f"{r.rho_best*sign_exp:.5f}", hyphen(obs), int(typ)])
+        ymax = max(1.0 + abs(a), 1.2)
+        axes[0, 0].set_ylim(-ymax, ymax)
+        fig.supxlabel(r"$t$ (ns)", fontsize=figure_style.FS_LABEL)
+        fig.supylabel("Normalized amplitude", fontsize=figure_style.FS_LABEL)
+        example_legend(fig, ncol=6 if nc >= 3 else 3)
+        fig.tight_layout()
+        save(fig, out_dir / ("overlap_custom_a" + f"{a:+.2f}".replace(".", "p")), formats)   # 例 a-1p50
+    with open(out_dir / "overlap_custom.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["a", "delta_t_ns", "rho_best", "lag_best_ns", "rho_at_tau", "agreement_score",
+                    "observed_polarity", "type"])
+        w.writerows(rows)
+    return rows
 
 
 # =============================================================================
@@ -402,7 +473,9 @@ def run_one(args, adir: Path, out: Path, tpl, t_w_s, lag_max_s, rho_min, setting
     amps = np.round(np.arange(-n_a, n_a + 1) * args.a_step, 10)
     delays_s = delays_ns * 1e-9
 
-    syn = Synth(tpl, t_w_s, lag_max_s, delays_s.max())
+    custom = load_custom()
+    dt_max_custom = max((max(d) for _, d in custom), default=0.0) * 1e-9 if custom else 0.0
+    syn = Synth(tpl, t_w_s, lag_max_s, max(delays_s.max(), dt_max_custom))
     print(f"template: {hyphen(transmitted)}, {tpl.s.size} samples, dt = {tpl.dt*1e12:.2f} ps; "
           f"T_w = {t_w_s*1e9:g} ns, lag max = {lag_max_s*1e9:g} ns, rho_min = {rho_min:g}")
     print(f"grid: dt 0-{delays_ns[-1]:g} ns ({delays_ns.size}), a {amps[0]:g}-{amps[-1]:g} ({amps.size})")
@@ -472,6 +545,9 @@ def run_one(args, adir: Path, out: Path, tpl, t_w_s, lag_max_s, rho_min, setting
              label_pos={} if lag_override else None)
     plot_examples(syn, args.example_dt, args.example_a, rho_min, transmitted, expected,
                   out / "overlap_examples", args.formats)
+    if custom:
+        rows = plot_custom(syn, custom, rho_min, transmitted, expected, out, args.formats)
+        print(f"overlap_custom: {len(custom)} figure(s), {len(rows)} panel(s)")
 
     meta = dict(
         script=dict(name=Path(__file__).name, version=VERSION),
@@ -485,6 +561,7 @@ def run_one(args, adir: Path, out: Path, tpl, t_w_s, lag_max_s, rho_min, setting
                   a=[float(amps[0]), float(amps[-1]), args.a_step]),
         template_autocorrelation_first_zero_s=tpl.first_zero_of_autocorrelation_s(),
         check_against_polarity_core=chk, summary=summary,
+        custom=([dict(a=a, delta_t_ns=d) for a, d in custom] if custom else None),
         source_settings=dict(analysis_name=settings.get("analysis_name"),
                              script=settings.get("script")),
     )
