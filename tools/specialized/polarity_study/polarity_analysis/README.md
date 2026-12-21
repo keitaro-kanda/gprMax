@@ -13,6 +13,7 @@
 | `polarity_core.py` | 判定の計算（送信波形の切り出し、規格化相互相関、分類） |
 | `ask_input.py` | 各スクリプトの選択肢を実行時に input() で尋ねる小さな関数 |
 | `overlap_custom.json` | `echo_overlap_test.py` で合成波形を描く a と Δt の指定（a ごとのグループ） |
+| `corner_delay_map.py` | 底面エコーと角エコーの遅れ時間差 Δt のマップと、空洞の Type の予想（考察 4.1 節） |
 | `waveguide_phase.py` | エコーの位相の推定と、導波路モデルとの比較（考察：導波路の検証 (a)） |
 | `waveguide_profile.py` | スナップショットから、反射体の中を下向きに進む波の横方向の分布を求め、導波路のモードと比べる（考察：導波路の検証 (d)） |
 
@@ -260,6 +261,33 @@ python echo_overlap_test.py     # 解析フォルダを尋ねる（Enter で CAM
 * 縦軸の範囲は ±(1 + |a|)（最低 ±1.2）、横軸の右端はそのグループの最大の Δt に合わせる。図の高さは `CUSTOM_FIG_H`（3.4 in）。
 * Δt はマップの範囲（`DT_MAX_NS`）を超えてもよい（合成計算の範囲を広げる）。同じ a を 2 回書くと、後の図で上書きされる。
 * パネルを描く部分は `overlap_examples` と共通の関数（`draw_example`）にした。`overlap_examples` の図と csv は前の版と同じ。
+
+## 底面エコーと角エコーの遅れ時間差（考察 4.1 節）: `corner_delay_map.py`
+
+上面の角から出て底面で反射した角エコー R_C'（R_CL' と R_CR' をまとめる）の、底面エコー R_B に対する遅れ Δt を、
+等価距離による近似で見積もる（Notion「底面エコーと角エコーの遅れ時間差の見積もり」）。段階 1 の
+polarity_results.csv と analysis_settings.json（アンテナの高さと誘電率）だけを読む。
+
+```bash
+python corner_delay_map.py     # 解析フォルダを尋ねる（Enter で CAMPAIGN_DIR / analysis / ANALYSIS_NAME）。数秒
+```
+
+* D_top = h_antenna + d / √ε_regolith、D_ret = D_top + 2h / √ε_target として、
+  Δt = [√(D_top² + (w/2)²) − D_top + √(D_ret² + (w/2)²) − D_ret] / c（入射側 + 戻り側）。
+* 空洞の R_C' は R_B と逆の極性なので、|a| ≥ 1 を仮定し、Δt ≤ `DT_C_NS`（0.54 ns。合成波形テストで逆極性・|a| ≥ 1 のとき
+  Type 2 になる Δt の上限、t′ の範囲 0.45 ns）なら Type 2 と予想する。岩塊は予想せず、Δt のマップだけを描く。
+* 一致数は Type 1 と 2 だけで数え、Type 3 は別に数える。
+
+出力（`<解析フォルダ>/corner_delay/`）
+
+| ファイル | 内容 |
+|---|---|
+| `void_delay_map.png/.pdf` | 空洞の底面、深さ 1、2、4 m（`DEPTHS_M`）。Δt の等高線（dark gray、0.25、0.5、1、2、3 ns = `DELAY_LEVELS_NS`。値は高さ `LABEL_Y_M` で線の上に書く）、予想が Type 2 になる範囲（blue の網掛け、境界 Δt = `DT_C_NS` は黒の太線）、シミュレーションの Type（点）、予想と合わないケース（黒の太枠）。凡例は図の右の外 |
+| `rock_delay_map.png/.pdf` | 岩塊の底面。Δt の等高線とシミュレーションの Type（点）。予想の網掛けはなし |
+| `corner_delay.csv` | ケースごとの深さ、幅、高さ、Δt_inc、Δt_ret、Δt、予想した Type（空洞のみ）、シミュレーションの Type |
+| `corner_delay_summary.json` | 設定と、空洞の深さごとの一致数 |
+
+ncc_v02 では、空洞の底面の予想は深さ 1 m で 18/19（Type 2 は 1/2）、2 m で 99/106（12/16）、4 m で 18/19（2/2）一致（Type 3 は 3、15、3 件）。
 
 ## エコーの位相と導波路モデル（考察）: `waveguide_phase.py`
 
