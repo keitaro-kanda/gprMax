@@ -48,7 +48,7 @@ analysis_settings.json）だけを読む。
   phase_slope.png/.pdf           岩塊の底面：幅に対する傾き（エラーバーは直線の当てはめの標準誤差）。
                                  左：幅 NARROW_MAX_W_M 以下、右：全ての幅
   type_map_predicted.png/.pdf    岩塊の底面：深さ TYPE_MAP_DEPTHS_M ごとの Type（点の色）と、予想が Type 2 になる範囲
-                                 （blue の網掛け、境界は黒線）。予想と合わないケースは白抜き（枠は Type の色）
+                                 （blue の網掛け、境界は黒線）。予想と合わないケースは白抜き（枠は Type の色）。凡例は図の右の外
 
 図にはグリッド線と補助目盛りを描く（figure_style.py）。
 """
@@ -82,7 +82,7 @@ from scipy.optimize import brentq      # noqa: E402
 from scipy.signal import hilbert       # noqa: E402
 from scipy.special import fresnel      # noqa: E402
 
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 # =============================================================================
 # 設定
 # =============================================================================
@@ -322,7 +322,7 @@ def plot_type_map(rows, model_fn, rf_fn, out: Path):
     handles = [Line2D([], [], ls="none", marker="s", ms=9, color=TYPE_COLOR[t], label=f"Type {t}") for t in (1, 2, 3)]
     handles += [Line2D([], [], ls="none", marker="s", ms=9, mfc="white", mec="0.3", mew=2.0, label="Mismatch"),
                 Patch(facecolor="tab:blue", alpha=0.18, edgecolor="k", label="Predicted Type 2")]
-    axes[-1].legend(handles=handles, loc="upper right", frameon=True, framealpha=0.9)
+    axes[-1].legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=False)
     fig.tight_layout()
     save(fig, out)
 
