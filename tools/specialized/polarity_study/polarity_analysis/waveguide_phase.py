@@ -48,7 +48,7 @@ analysis_settings.json）だけを読む。
   phase_slope.png/.pdf           岩塊の底面：幅に対する傾き（エラーバーは直線の当てはめの標準誤差）。
                                  左：幅 NARROW_MAX_W_M 以下、右：全ての幅
   type_map_predicted.png/.pdf    岩塊の底面：深さ TYPE_MAP_DEPTHS_M ごとの Type（点の色）と、予想が Type 2 になる範囲
-                                 （blue の網掛け、境界は黒線）。予想と合わないケースは黒の太枠
+                                 （blue の網掛け、境界は黒線）。予想と合わないケースは白抜き（枠は Type の色）
 
 図にはグリッド線と補助目盛りを描く（figure_style.py）。
 """
@@ -82,7 +82,7 @@ from scipy.optimize import brentq      # noqa: E402
 from scipy.signal import hilbert       # noqa: E402
 from scipy.special import fresnel      # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 # =============================================================================
 # 設定
 # =============================================================================
@@ -302,15 +302,16 @@ def plot_type_map(rows, model_fn, rf_fn, out: Path):
         ax.contourf(ww, hh, cosp, levels=[-1.5, 0.0], colors=["tab:blue"], alpha=0.18)
         ax.contour(ww, hh, cosp, levels=[0.0], colors="k", linewidths=1.4)
         g = [r for r in q if np.isclose(r["depth_m"], dep)]
+        is_bad = lambda r: r["predicted_type"] != "" and r["type"] in (1, 2) and r["predicted_type"] != r["type"]
         for t in (1, 2, 3):
-            s = [r for r in g if r["type"] == t]
+            s = [r for r in g if r["type"] == t and not is_bad(r)]
             if s:
                 ax.scatter([r["width_m"] for r in s], [r["height_m"] for r in s], s=70, marker="s",
                            color=TYPE_COLOR[t], edgecolors="none", zorder=3)
-        bad = [r for r in g if r["predicted_type"] != "" and r["type"] in (1, 2) and r["predicted_type"] != r["type"]]
-        if bad:
-            ax.scatter([r["width_m"] for r in bad], [r["height_m"] for r in bad], s=110, marker="s",
-                       facecolors="none", edgecolors="k", linewidths=2.0, zorder=4)
+            b = [r for r in g if r["type"] == t and is_bad(r)]
+            if b:   # 予想と合わないケースは白抜き（枠は Type の色）
+                ax.scatter([r["width_m"] for r in b], [r["height_m"] for r in b], s=70, marker="s",
+                           facecolors="white", edgecolors=TYPE_COLOR[t], linewidths=2.0, zorder=4)
         ax.set_xlim(0, wmax)
         ax.set_ylim(0, hmax)
         ax.set_title(f"d = {dep:g} m")
@@ -319,7 +320,7 @@ def plot_type_map(rows, model_fn, rf_fn, out: Path):
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
     handles = [Line2D([], [], ls="none", marker="s", ms=9, color=TYPE_COLOR[t], label=f"Type {t}") for t in (1, 2, 3)]
-    handles += [Line2D([], [], ls="none", marker="s", ms=11, mfc="none", mec="k", mew=2.0, label="Mismatch"),
+    handles += [Line2D([], [], ls="none", marker="s", ms=9, mfc="white", mec="0.3", mew=2.0, label="Mismatch"),
                 Patch(facecolor="tab:blue", alpha=0.18, edgecolor="k", label="Predicted Type 2")]
     axes[-1].legend(handles=handles, loc="upper right", frameon=True, framealpha=0.9)
     fig.tight_layout()

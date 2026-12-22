@@ -26,7 +26,7 @@ corner_delay_map.py  --  底面エコーと角エコーの遅れ時間差のマ�
 出力（<解析フォルダ>/corner_delay/）
   void_delay_map.png/.pdf    空洞の底面。深さ 1、2、4 m のパネル。dt の等高線（dark gray。値は LABEL_Y_M の高さで線の上に数字で書く）、
                              予想が Type 2 になる範囲（dt <= DT_C_NS。blue の網掛け、境界は黒の太線）、
-                             シミュレーションの Type（点）、予想と合わないケース（黒の太枠）
+                             シミュレーションの Type（点）、予想と合わないケース（白抜き。枠は Type の色）
   rock_delay_map.png/.pdf    岩塊の底面。dt の等高線とシミュレーションの Type（点）。予想の網掛けはなし
   corner_delay.csv           ケースごとの深さ、幅、高さ、dt_inc、dt_ret、dt、予想した Type（空洞のみ）、
                              シミュレーションの Type
@@ -61,7 +61,7 @@ import matplotlib.pyplot as plt        # noqa: E402
 from matplotlib.lines import Line2D    # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 # =============================================================================
 # 設定
 # =============================================================================
@@ -126,16 +126,16 @@ def plot_map(rows, target, h_ant, eps_b, eps_t, predict: bool, out: Path):
         if pos:
             ax.clabel(cs, inline=True, inline_spacing=4, fmt=lambda v: f"{v:g}", manual=pos)
         g = [r for r in q if math.isclose(r["depth_m"], dep)]
+        is_bad = lambda r: predict and r["type"] in (1, 2) and r["predicted_type"] != r["type"]
         for t in (1, 2, 3):
-            s = [r for r in g if r["type"] == t]
+            s = [r for r in g if r["type"] == t and not is_bad(r)]
             if s:
                 ax.scatter([r["width_m"] for r in s], [r["height_m"] for r in s], s=70, marker="s",
                            color=TYPE_COLOR[t], edgecolors="none", zorder=3)
-        if predict:
-            bad = [r for r in g if r["type"] in (1, 2) and r["predicted_type"] != r["type"]]
-            if bad:
-                ax.scatter([r["width_m"] for r in bad], [r["height_m"] for r in bad], s=110, marker="s",
-                           facecolors="none", edgecolors="k", linewidths=2.0, zorder=4)
+            b = [r for r in g if r["type"] == t and is_bad(r)]
+            if b:   # 予想と合わないケースは白抜き（枠は Type の色）
+                ax.scatter([r["width_m"] for r in b], [r["height_m"] for r in b], s=70, marker="s",
+                           facecolors="white", edgecolors=TYPE_COLOR[t], linewidths=2.0, zorder=4)
         ax.set_xlim(0, wmax)
         ax.set_ylim(0, hmax)
         ax.set_title(f"d = {dep:g} m")
@@ -144,7 +144,7 @@ def plot_map(rows, target, h_ant, eps_b, eps_t, predict: bool, out: Path):
     handles = [Line2D([], [], ls="none", marker="s", ms=9, color=TYPE_COLOR[t], label=f"Type {t}") for t in (1, 2, 3)]
     handles.append(Line2D([], [], color=COLOR_DELAY, lw=LW_DELAY, label=r"$\Delta t$ (ns)"))
     if predict:
-        handles += [Line2D([], [], ls="none", marker="s", ms=11, mfc="none", mec="k", mew=2.0, label="Mismatch"),
+        handles += [Line2D([], [], ls="none", marker="s", ms=9, mfc="white", mec="0.3", mew=2.0, label="Mismatch"),
                     Patch(facecolor="tab:blue", alpha=0.18, edgecolor="k", label="Predicted Type 2")]
     axes[-1].legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=False)
     fig.tight_layout()

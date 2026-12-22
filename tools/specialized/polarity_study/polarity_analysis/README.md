@@ -282,7 +282,7 @@ python corner_delay_map.py     # 解析フォルダを尋ねる（Enter で CAMP
 
 | ファイル | 内容 |
 |---|---|
-| `void_delay_map.png/.pdf` | 空洞の底面、深さ 1、2、4 m（`DEPTHS_M`）。Δt の等高線（dark gray、0.25、0.5、1、2、3 ns = `DELAY_LEVELS_NS`。値は高さ `LABEL_Y_M` で線の上に書く）、予想が Type 2 になる範囲（blue の網掛け、境界 Δt = `DT_C_NS` は黒の太線）、シミュレーションの Type（点）、予想と合わないケース（黒の太枠）。凡例は図の右の外 |
+| `void_delay_map.png/.pdf` | 空洞の底面、深さ 1、2、4 m（`DEPTHS_M`）。Δt の等高線（dark gray、0.25、0.5、1、2、3 ns = `DELAY_LEVELS_NS`。値は高さ `LABEL_Y_M` で線の上に書く）、予想が Type 2 になる範囲（blue の網掛け、境界 Δt = `DT_C_NS` は黒の太線）、シミュレーションの Type（点）、予想と合わないケース（白抜き。枠は Type の色）。凡例は図の右の外 |
 | `rock_delay_map.png/.pdf` | 岩塊の底面。Δt の等高線とシミュレーションの Type（点）。予想の網掛けはなし |
 | `corner_delay.csv` | ケースごとの深さ、幅、高さ、Δt_inc、Δt_ret、Δt、予想した Type（空洞のみ）、シミュレーションの Type |
 | `corner_delay_summary.json` | 設定と、空洞の深さごとの一致数（`n_agree` / `n_total`）、Type 2 の一致数、Type 3 の件数 |
@@ -323,7 +323,7 @@ python waveguide_phase.py     # 解析フォルダを尋ねる（Enter で CAMPA
 | `void_bottom_phase.png/.pdf` | 空洞の底面（参考）：高さに対する φ（幅 0.6、1.2、1.8、2.4 m）。黒線はフレネル帯の位相だけ |
 | `top_phase_fresnel.png/.pdf` | 上面（参考）：w / 2r_F に対する φ とフレネル帯の位相 |
 | `phase_slope.png/.pdf` | 岩塊の底面：幅に対する傾き（縦軸 dφ/dh、°/m）。エラーバーは直線の当てはめの標準誤差。左：幅 1.2 m 以下（`NARROW_MAX_W_M`）、右：全ての幅 |
-| `type_map_predicted.png/.pdf` | 岩塊の底面：深さ 1、2、4 m（`TYPE_MAP_DEPTHS_M`）の Type（点の色）と、予想が Type 2 になる範囲（blue の網掛け、境界は黒線）。予想と合わないケースは黒の太枠 |
+| `type_map_predicted.png/.pdf` | 岩塊の底面：深さ 1、2、4 m（`TYPE_MAP_DEPTHS_M`）の Type（点の色）と、予想が Type 2 になる範囲（blue の網掛け、境界は黒線）。予想と合わないケースは白抜き（枠は Type の色） |
 
 ncc_v02 では、岩塊の底面の予想した Type は 164 件中 160 件（Type 2 は 20 件中 18 件。深さ 1 m と 4 m は 22 件全て、2 m は 120 件中 116 件）一致。
 傾きは幅 0.2 m で観測 258 ± 5 °/m、モデル 230 °/m、幅 0.4〜0.8 m で観測がモデルの 1.5〜1.7 倍。
