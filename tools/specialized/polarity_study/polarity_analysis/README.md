@@ -276,7 +276,7 @@ python corner_delay_map.py     # 解析フォルダを尋ねる（Enter で CAMP
   Δt = [√(D_top² + (w/2)²) − D_top + √(D_ret² + (w/2)²) − D_ret] / c（入射側 + 戻り側）。
 * 空洞の R_C' は R_B と逆の極性なので、|a| ≥ 1 を仮定し、Δt ≤ `DT_C_NS`（0.54 ns。合成波形テストで逆極性・|a| ≥ 1 のとき
   Type 2 になる Δt の上限、t′ の範囲 0.45 ns）なら Type 2 と予想する。岩塊は予想せず、Δt のマップだけを描く。
-* 一致数は Type 1 と 2 だけで数え、Type 3 は別に数える。
+* 一致数の分母は Type 3 を含むケースの総数とする。Type 3 は予想できないので一致に数えない（Type 1 と 2 だけの件数も summary に `n_type12` として残す）。
 
 出力（`<解析フォルダ>/corner_delay/`）
 
@@ -285,9 +285,9 @@ python corner_delay_map.py     # 解析フォルダを尋ねる（Enter で CAMP
 | `void_delay_map.png/.pdf` | 空洞の底面、深さ 1、2、4 m（`DEPTHS_M`）。Δt の等高線（dark gray、0.25、0.5、1、2、3 ns = `DELAY_LEVELS_NS`。値は高さ `LABEL_Y_M` で線の上に書く）、予想が Type 2 になる範囲（blue の網掛け、境界 Δt = `DT_C_NS` は黒の太線）、シミュレーションの Type（点）、予想と合わないケース（黒の太枠）。凡例は図の右の外 |
 | `rock_delay_map.png/.pdf` | 岩塊の底面。Δt の等高線とシミュレーションの Type（点）。予想の網掛けはなし |
 | `corner_delay.csv` | ケースごとの深さ、幅、高さ、Δt_inc、Δt_ret、Δt、予想した Type（空洞のみ）、シミュレーションの Type |
-| `corner_delay_summary.json` | 設定と、空洞の深さごとの一致数 |
+| `corner_delay_summary.json` | 設定と、空洞の深さごとの一致数（`n_agree` / `n_total`）、Type 2 の一致数、Type 3 の件数 |
 
-ncc_v02 では、空洞の底面の予想は深さ 1 m で 18/19（Type 2 は 1/2）、2 m で 99/106（12/16）、4 m で 18/19（2/2）一致（Type 3 は 3、15、3 件）。
+ncc_v02 では、空洞の底面の予想は深さ 1 m で 18/22（Type 2 は 1/2）、2 m で 99/121（12/16）、4 m で 18/22（2/2）一致（うち Type 3 は 3、15、3 件）。
 
 ## エコーの位相と導波路モデル（考察）: `waveguide_phase.py`
 

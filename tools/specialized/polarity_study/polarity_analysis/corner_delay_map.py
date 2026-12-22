@@ -30,7 +30,7 @@ corner_delay_map.py  --  底面エコーと角エコーの遅れ時間差のマ�
   rock_delay_map.png/.pdf    岩塊の底面。dt の等高線とシミュレーションの Type（点）。予想の網掛けはなし
   corner_delay.csv           ケースごとの深さ、幅、高さ、dt_inc、dt_ret、dt、予想した Type（空洞のみ）、
                              シミュレーションの Type
-  corner_delay_summary.json  設定と、深さごとの一致数（Type 1 と 2 だけで数え、Type 3 は別に数える）
+  corner_delay_summary.json  設定と、深さごとの一致数（分母は Type 3 を含むケースの総数。Type 3 は予想できないので一致に数えない）
 
 図にはグリッド線と補助目盛りを描く（figure_style.py）。複数パネルの図にパネル番号は付けない。
 """
@@ -61,7 +61,7 @@ import matplotlib.pyplot as plt        # noqa: E402
 from matplotlib.lines import Line2D    # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 # =============================================================================
 # 設定
 # =============================================================================
@@ -187,17 +187,17 @@ def main():
         r.update(dt_inc_ns=float(inc), dt_ret_ns=float(ret), dt_ns=float(dt))
         r["predicted_type"] = (2 if dt <= DT_C_NS else 1) if r["target"] == "void" else ""
 
-    # 一致数（空洞。Type 1 と 2 だけで数え、Type 3 は別に数える）
+    # 一致数（空洞。分母は Type 3 を含むケースの総数。Type 3 は予想できないので一致に数えない）
     summary = {}
     for dep in DEPTHS_M:
         g = [r for r in rows if r["target"] == "void" and math.isclose(r["depth_m"], dep)]
         g12 = [r for r in g if r["type"] in (1, 2)]
         g2 = [r for r in g12 if r["type"] == 2]
-        summary[f"{dep:g}"] = dict(n_type12=len(g12), n_agree=sum(r["predicted_type"] == r["type"] for r in g12),
+        summary[f"{dep:g}"] = dict(n_total=len(g), n_type12=len(g12), n_agree=sum(r["predicted_type"] == r["type"] for r in g12),
                                    n_type2=len(g2), n_type2_agree=sum(r["predicted_type"] == 2 for r in g2),
                                    n_type3=sum(r["type"] == 3 for r in g))
         s = summary[f"{dep:g}"]
-        print(f"void d = {dep:g} m: agree {s['n_agree']}/{s['n_type12']} (Type 2: {s['n_type2_agree']}/{s['n_type2']}), "
+        print(f"void d = {dep:g} m: agree {s['n_agree']}/{s['n_total']} (Type 2: {s['n_type2_agree']}/{s['n_type2']}), "
               f"Type 3 = {s['n_type3']}")
 
     plot_map(rows, "void", h_ant, eps_b, eps_t["void"], True, out / "void_delay_map")
