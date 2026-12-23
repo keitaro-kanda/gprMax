@@ -48,7 +48,8 @@ analysis_settings.json）だけを読む。
   phase_slope.png/.pdf           岩塊の底面：幅に対する傾き（エラーバーは直線の当てはめの標準誤差）。
                                  左：幅 NARROW_MAX_W_M 以下、右：全ての幅
   type_map_predicted.png/.pdf    岩塊の底面：深さ TYPE_MAP_DEPTHS_M ごとの Type（点の色）と、予想が Type 2 になる範囲
-                                 （blue の網掛け、境界は黒線）。予想と合わないケースは白抜き（枠は Type の色）。凡例は図の右の外
+                                 （blue の網掛け、境界は黒線）。予想と合わないケースは白抜き（枠は Type の色）。凡例は図の右の外。
+                                 境界線は予想の位相 90° から 180° ごと。図の上に 90° と 270° の値を書く
 
 図にはグリッド線と補助目盛りを描く（figure_style.py）。
 """
@@ -82,7 +83,7 @@ from scipy.optimize import brentq      # noqa: E402
 from scipy.signal import hilbert       # noqa: E402
 from scipy.special import fresnel      # noqa: E402
 
-VERSION = "1.1.2"
+VERSION = "1.1.3"
 # =============================================================================
 # 設定
 # =============================================================================
@@ -92,6 +93,7 @@ NARROW_MAX_W_M = 1.2               # 傾きの図の左パネルに入れる幅�
 PANEL_WIDTHS_M = {"rock": [0.2, 0.4, 0.8, 1.2], "void": [0.6, 1.2, 1.8, 2.4]}   # 位相と高さの図のパネル
 TYPE_MAP_DEPTHS_M = [1.0, 2.0, 4.0]   # Type と予想の図のパネル（深さ）
 TYPE_MAP_W_MIN_M = 0.15               # 予想の範囲を描く幅の下限 [m]（計算した最小の幅 0.2 m の少し下）
+PHASE_LABELS_DEG = [90, 270]          # Type と予想の図で値を書く境界線の位相 [°]。450° 以上は線の間隔が狭いので書かない
 ROTATION_EXAMPLES = [0, 45, 90, 135, 180]   # 位相回転テストの波形の例 [°]
 FORMATS = ["png", "pdf"]
 C0 = 299792458.0
@@ -298,9 +300,13 @@ def plot_type_map(rows, model_fn, rf_fn, out: Path):
                              sharey=True, squeeze=False)
     axes = axes[0]
     for ax, dep in zip(axes, TYPE_MAP_DEPTHS_M):
-        cosp = np.array([[math.cos(math.radians(model_fn(w_, h_, rf_fn(dep, h_)))) for w_ in ww] for h_ in hh])
-        ax.contourf(ww, hh, cosp, levels=[-1.5, 0.0], colors=["tab:blue"], alpha=0.18)
-        ax.contour(ww, hh, cosp, levels=[0.0], colors="k", linewidths=1.4)
+        phase = np.array([[model_fn(w_, h_, rf_fn(dep, h_)) for w_ in ww] for h_ in hh])
+        ax.contourf(ww, hh, np.cos(np.radians(phase)), levels=[-1.5, 0.0], colors=["tab:blue"], alpha=0.18)
+        ax.contour(ww, hh, phase, levels=np.arange(90, max(phase.max(), 91), 180), colors="k", linewidths=1.4)
+        for v in PHASE_LABELS_DEG:      # 境界線が図の上端に出る位置の、枠の上に位相の値を書く
+            w_top = ww[int(np.argmax(phase[-1] < v))]
+            ax.annotate(f"{v:g}°", (w_top, hmax), xytext=(0, 4), textcoords="offset points",
+                        ha="center", va="bottom", annotation_clip=False)
         g = [r for r in q if np.isclose(r["depth_m"], dep)]
         is_bad = lambda r: r["predicted_type"] != "" and r["type"] in (1, 2) and r["predicted_type"] != r["type"]
         for t in (1, 2, 3):

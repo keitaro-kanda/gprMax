@@ -17,6 +17,7 @@
 | `echo_overlap_fit.py` | 空洞の底面エコーに二つの波の重ね合わせを当てはめ、Δt と a を読み取って時間差モデルと比べる（考察 4.1 節） |
 | `waveguide_phase.py` | エコーの位相の推定と、導波路モデルとの比較（考察：導波路の検証 (a)） |
 | `waveguide_profile.py` | スナップショットから、反射体の中を下向きに進む波の横方向の分布を求め、導波路のモードと比べる（考察：導波路の検証 (d)） |
+| `size_comparison_map.py` | 極性の予想マップに、文献の空洞・岩塊の幅と高さを重ねる（考察 4.3 節） |
 
 ## 使い方
 
@@ -360,11 +361,37 @@ python waveguide_phase.py     # 解析フォルダを尋ねる（Enter で CAMPA
 | `void_bottom_phase.png/.pdf` | 空洞の底面（参考）：高さに対する φ（幅 0.6、1.2、1.8、2.4 m）。黒線はフレネル帯の位相だけ |
 | `top_phase_fresnel.png/.pdf` | 上面（参考）：w / 2r_F に対する φ とフレネル帯の位相 |
 | `phase_slope.png/.pdf` | 岩塊の底面：幅に対する傾き（縦軸 dφ/dh、°/m）。エラーバーは直線の当てはめの標準誤差。左：幅 1.2 m 以下（`NARROW_MAX_W_M`）、右：全ての幅 |
-| `type_map_predicted.png/.pdf` | 岩塊の底面：深さ 1、2、4 m（`TYPE_MAP_DEPTHS_M`）の Type（点の色）と、予想が Type 2 になる範囲（blue の網掛け、境界は黒線）。予想と合わないケースは白抜き（枠は Type の色）。凡例は図の右の外 |
+| `type_map_predicted.png/.pdf` | 岩塊の底面：深さ 1、2、4 m（`TYPE_MAP_DEPTHS_M`）の Type（点の色）と、予想が Type 2 になる範囲（blue の網掛け、境界は黒線）。境界は予想の位相 90° から 180° ごとで、図の上に 90° と 270° の値を書く（`PHASE_LABELS_DEG`）。予想と合わないケースは白抜き（枠は Type の色）。凡例は図の右の外 |
 
 ncc_v02 では、岩塊の底面の予想した Type は 164 件中 160 件（Type 2 は 20 件中 18 件。深さ 1 m と 4 m は 22 件全て、2 m は 120 件中 116 件）一致。
 傾きは幅 0.2 m で観測 258 ± 5 °/m、モデル 230 °/m、幅 0.4〜0.8 m で観測がモデルの 1.5〜1.7 倍。
 幅 1.6 m 以上は角からの成分が混ざり、傾きがばらつく。
+
+## 予想マップと観測された空洞・岩塊のサイズの比較（考察 4.3 節）: `size_comparison_map.py`
+
+底面エコーが Type 2 になると予想される範囲に、文献の幅（直径）と高さを重ねる。深さは 1、2、4 m（`DEPTHS_M`）を仮定する。
+予想は `corner_delay_map.py`（空洞）と `waveguide_phase.py`（岩塊）の関数を使い、解析フォルダからは analysis_settings.json だけを読む。
+
+```bash
+python size_comparison_map.py     # 解析フォルダを尋ねる（Enter で CAMPAIGN_DIR / analysis / ANALYSIS_NAME）。1〜2 分
+```
+
+* 文献値は冒頭の `POINTS`（点と最小・最大のバー）、`RATIO_LINES`（高さ/幅の比の直線）、`HEIGHT_LINES`（高さ一定の直線）に、出典のコメントとともに書く。
+* 周波数は 500 MHz（ノミナル）、800 MHz、1250 MHz（`FREQS_MHZ`）。500 MHz 以外は、送信波形を時間方向に 500 / f 倍に縮めた形と仮定した参考値で、
+  波長と `DT_C_NS` を 500 / f 倍、スペクトルのピーク周波数を f / 500 倍にする。
+* 岩塊の白抜きの点と、比の直線と同じ色の破線は、幅と高さを入れ替えた（縦向きの）場合。light gray の範囲は、導波路の位相の進みが 4 周期（`N_CYCLE_MAX`）を超え、
+  Type 1 と 2 が細かく入れ替わる範囲。
+* 岩塊の図の黒線は予想の位相 90° から 180° ごと。90°、270°、450° の線に値を書く（`PHASE_LABELS_DEG`、位置は `PHASE_LABEL_W_M`）。
+* 破線の枠はシミュレーションで計算した範囲（500 MHz の図だけ）。枠の外は予想の式の外挿。
+* 上面と底面のエコーの重なり（Type 3）は図に示していない。
+
+出力（`<解析フォルダ>/size_comparison/`）
+
+| ファイル | 内容 |
+|---|---|
+| `void_size_0500MHz.png/.pdf` など | 空洞（周波数ごとに 1 枚、深さ 3 種類） |
+| `rock_size_0500MHz.png/.pdf` など | 岩塊（同上） |
+| `size_comparison.csv` | 文献の点（平均または代表値）ごとの、予想した Type |
 
 ## 下向きに進む波の横方向の分布（考察）: `waveguide_profile.py`
 
