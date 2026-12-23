@@ -28,7 +28,8 @@ echo_overlap_fit.py  --  空洞の底面エコーへの、二つの波の重ね�
   overlap_fit_summary.json   設定と、深さごとの件数
   fit_vs_model_delay.png/.pdf  横軸 モデルの dt、縦軸 当てはめた dt（信頼できるケース、深さで色分け、1:1 の線。
                              軸は COMPARE_MAX_NS まで）
-  fit_vs_model_delay_by_width.png/.pdf  同じ点を、深さをマーカーの種類（DEPTH_MARKER）、幅を色で分けた図。凡例は図の右の外
+  fit_vs_model_delay_by_width.png/.pdf  同じ点を、深さをマーカーの種類（DEPTH_MARKER）、幅を色、高さを色の濃さ（低いほど薄い）
+                             で分けた図。凡例は図の右の外、その下に濃さの向きを示す灰色のバー（両端に高さの最小と最大）
   cases/<case>.png/.pdf      Type 1、2 で予想と合わなかったケース（代表例）
   cases/others/<深さ>/<高さ>/<case>.png/.pdf  それ以外のケース
     左：時間窓の底面エコー x(t)（黒）、当てはめた波形の合計（red）、第 1 項（blue の破線、R_B）、
@@ -65,7 +66,7 @@ import figure_style  # noqa: E402
 figure_style.apply()
 import matplotlib.pyplot as plt        # noqa: E402
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 # =============================================================================
 # 設定
 # =============================================================================
@@ -75,6 +76,7 @@ STEP_NS = 0.01                     # t1 と dt の刻み [ns]
 RESID_MAX = 0.20                   # 信頼できる当てはめの残差の上限（説明できないエネルギー 4% 以下。分布の切れ目 0.17〜0.26 の間）
 DEPTH_COLOR = {1.0: "tab:blue", 2.0: "tab:orange", 4.0: "tab:green"}
 DEPTH_MARKER = {1.0: "o", 2.0: "s", 4.0: "^"}   # 深さと幅で分けた図のマーカー（幅は matplotlib の既定の色を順に使う）
+SHADE_MIN = 0.3                    # 同じ図で、最も低い高さの点に残す幅の色の割合（最も高い点は元の色）
 COLOR_RB, COLOR_RC, COLOR_FIT = "tab:blue", "tab:green", "r"
 COLOR_WINDOW, COLOR_MODEL = "0.9", "0.3"
 PLOT_MARGIN_NS = 0.5               # 波形の図で時間窓の外に描く幅 [ns]
@@ -198,17 +200,26 @@ def plot_compare(rows, out: Path):
 
 
 def plot_compare_by_width(rows, out: Path):
-    """fit_vs_model_delay と同じ点を、深さをマーカーの種類、幅を色で分けて描く"""
+    """fit_vs_model_delay と同じ点を、深さをマーカーの種類、幅を色、高さを色の濃さで分けて描く"""
     from matplotlib.lines import Line2D
+    from matplotlib.colors import to_rgb, ListedColormap, Normalize
+    from matplotlib.cm import ScalarMappable
     q = [r for r in rows if r["reliable"] and r["dt_model_ns"] <= COMPARE_MAX_NS]
     widths = sorted({r["width_m"] for r in q})
     wcol = {w: f"C{k % 10}" for k, w in enumerate(widths)}
+    h_lo, h_hi = min(r["height_m"] for r in rows), max(r["height_m"] for r in rows)
+
+    def shade(c, h):                     # 幅の色を white と混ぜる。最も低い高さで SHADE_MIN、最も高い高さで元の色
+        f = SHADE_MIN + (1 - SHADE_MIN) * (h - h_lo) / (h_hi - h_lo)
+        return tuple(1 - f * (1 - np.array(to_rgb(c))))
+
     fig, ax = plt.subplots(figsize=(7.2, 6.4))
     vmax = COMPARE_MAX_NS
     ax.plot([0, vmax], [0, vmax], color="k", ls="--", lw=1.2)
-    for r in q:
-        ax.scatter(r["dt_model_ns"], r["dt_fit_ns"], s=55, color=wcol[r["width_m"]],
-                   marker=DEPTH_MARKER.get(r["depth_m"], "D"), zorder=3, clip_on=False)   # 軸の端の点も欠けずに描く
+    for r in sorted(q, key=lambda r: r["height_m"]):                    # 高い点を上に重ねる
+        ax.scatter(r["dt_model_ns"], r["dt_fit_ns"], s=65, color=shade(wcol[r["width_m"]], r["height_m"]),
+                   edgecolors=wcol[r["width_m"]], linewidths=1.0, marker=DEPTH_MARKER.get(r["depth_m"], "D"),
+                   zorder=3, clip_on=False)                              # 軸の端の点も欠けずに描く。縁は元の色
     ax.set_xlim(0, vmax)
     ax.set_ylim(0, vmax)
     ax.set_aspect("equal")
@@ -219,6 +230,11 @@ def plot_compare_by_width(rows, out: Path):
                 for d in sorted({r["depth_m"] for r in q})]
     handles += [Line2D([], [], ls="none", marker="o", ms=8, color=wcol[w], label=f"w = {w:g} m") for w in widths]
     ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=False)
+    gray = ListedColormap([shade("0.2", h) for h in np.linspace(h_lo, h_hi, 256)])   # 濃さの向きを示す灰色のバー
+    cax = ax.inset_axes([1.07, 0.0, 0.05, 0.28])
+    cb = fig.colorbar(ScalarMappable(Normalize(h_lo, h_hi), gray), cax=cax, ticks=[h_lo, h_hi])
+    cb.ax.set_yticklabels([f"h = {h_lo:g} m", f"h = {h_hi:g} m"])
+    cb.ax.minorticks_off()
     fig.tight_layout()
     save(fig, out)
 
