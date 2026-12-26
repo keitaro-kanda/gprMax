@@ -25,6 +25,7 @@ size_comparison_map.py  --  極性予想マップと、観測された空洞・�
                                     Type 2 の範囲の境界（黒線）の値は、予想の位相（90° から 180° ごと）
   size_comparison.csv               文献の点（平均または代表値）ごとの、予想した Type
 岩塊の図の light gray の範囲は、位相の進みが N_CYCLE_MAX 周期を超え、Type 1 と 2 が高さとともに細かく入れ替わる範囲。
+Thomas+2025 の直径の最小と最大は、同文献の Fig. 2B から読み取った値（キャプションにも書くこと）。
 Di+2016 の高さの最小値（0.001 m）までのバーは、図の範囲の外なので途中で切れる。
 破線の枠はシミュレーションで計算した範囲（500 MHz の図だけ）。枠の外は予想の式の外挿。
 """
@@ -53,7 +54,7 @@ from matplotlib.lines import Line2D                # noqa: E402
 from matplotlib.patches import Patch, Rectangle    # noqa: E402
 from matplotlib.ticker import FuncFormatter        # noqa: E402
 
-VERSION = "1.2.0"
+VERSION = "1.3.2"
 # =============================================================================
 # 設定
 # =============================================================================
@@ -77,7 +78,7 @@ SIM_RANGE_M = {"void": {1.0: (0.3, 6.0, 1.2, 3.0), 2.0: (0.3, 6.0, 0.3, 6.0), 4.
                "rock": {1.0: (0.2, 4.0, 0.5, 1.25), 2.0: (0.2, 4.0, 0.125, 2.5), 4.0: (0.2, 4.0, 0.5, 1.25)}}
 
 # =============================================================================
-# 文献値（単位は m。図から読み取った値は使わない）
+# 文献値（単位は m。図から読み取った値は、Thomas+2025 の直径の最小・最大だけ）
 # =============================================================================
 # 点：w、h は (最小, 平均または代表値, 最大)。範囲がないものは最小と最大を None にする
 POINTS = {
@@ -92,9 +93,13 @@ POINTS = {
     "rock": [
         # Di, 2016, Planetary and Space Science。CE-3 の 582 個。最小と最大は Table 2。
         # 平均は Table 2 の 7 地点の平均を個数で重み付けした値（論文に全体の平均は書かれていない）
-        dict(label="Di+2016", w=(0.050, 0.131, 1.533), h=(0.001, 0.034, 0.359), color="tab:orange", marker="o"),
+        dict(label="Di+2016", w=(0.050, 0.131, 1.533), h=(0.001, 0.034, 0.359), color="r", marker="o"),
         # Nagori, 2024, Planetary and Space Science。West crater 周辺。直径 6466 個、高さ 6093 個（3.1 節）
-        dict(label="Nagori+2024", w=(1.04, 1.59, 8.03), h=(0.04, 0.39, 3.74), color="r", marker="s"),
+        dict(label="Nagori+2024", w=(1.04, 1.59, 8.03), h=(0.04, 0.39, 3.74), color="g", marker="s"),
+        # Thomas, 2025, 56th LPSC (#2453)。南極域 Nobile Rim 1 の、高さを測れた 91 個。高さは本文の値。
+        # 直径の平均は、本文の回帰式 h = 0.46 D - 0.45 に高さの平均 1.42 m を入れて求めた値。
+        # 直径の最小と最大は Fig. 2B の点から読み取った値（本文に数値はない）
+        dict(label="Thomas+2025", w=(2.62, 4.07, 7.42), h=(0.02, 1.42, 7.51), color="b", marker="^"),
     ],
 }
 # 高さ/幅の比が示されている文献：h = ratio * w の直線を、w の範囲 w_range に引く
@@ -102,13 +107,11 @@ RATIO_LINES = {
     "void": [],
     "rock": [
         # Demidov, 2014, Solar System Research。高さ/最大径の平均 0.54。対象の直径は 10 cm から 1-2 m（上限は 2 m とした）
-        dict(label="Demidov+2014", ratio=0.54, w_range=(0.10, 2.0), color="tab:green", ls="-"),
+        dict(label="Demidov+2014", ratio=0.54, w_range=(0.10, 2.0), color="y", ls="-"),
         # Watkins, 2019, Journal of Geophysical Research: Planets。高さ/最大径 0.5（3.2 節）。
         # 範囲は、検出限界の約 2 m（Fig. 2 の説明文）から最大 22.1 m（Table 2）
-        dict(label="Watkins+2019", ratio=0.5, w_range=(2.0, 22.1), color="tab:purple", ls="-"),
-        # Thomas, 2025, 56th LPSC (#2453)。高さ/直径の平均 約 0.35。直径の範囲は本文にないので、
-        # 高さの 25% 点と 75% 点（0.60、1.68 m）を比で割った幅の範囲に引く
-        dict(label="Thomas+2025", ratio=0.35, w_range=(0.60 / 0.35, 1.68 / 0.35), color="tab:brown", ls="-"),
+        dict(label="Watkins+2019", ratio=0.5, w_range=(2.0, 22.1), color="m", ls="-"),
+
     ],
 }
 # 高さだけがわかっている文献：高さ一定の直線
