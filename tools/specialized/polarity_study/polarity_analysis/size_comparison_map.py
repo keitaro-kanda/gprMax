@@ -54,7 +54,7 @@ from matplotlib.lines import Line2D                # noqa: E402
 from matplotlib.patches import Patch, Rectangle    # noqa: E402
 from matplotlib.ticker import FuncFormatter        # noqa: E402
 
-VERSION = "1.3.2"
+VERSION = "1.3.4"
 # =============================================================================
 # 設定
 # =============================================================================
@@ -84,22 +84,22 @@ SIM_RANGE_M = {"void": {1.0: (0.3, 6.0, 1.2, 3.0), 2.0: (0.3, 6.0, 0.3, 6.0), 4.
 POINTS = {
     "void": [
         # Miyamoto, 2005, Geophysical Research Letters。溶岩洞（富士山麓）。水平の大きさ 約 5 m、高さ 約 2 m
-        dict(label="Miyamoto+2005", w=(None, 5.0, None), h=(None, 2.0, None), color="tab:orange", marker="o"),
+        dict(label="Miyamoto et al. (2005)", w=(None, 5.0, None), h=(None, 2.0, None), color="tab:orange", marker="o"),
         # Zhou, 2025, The Astrophysical Journal。CE-4 の溶岩洞の候補。最大の幅 約 26 m、高さ 約 16 m
-        dict(label="Zhou+2025", w=(None, 26.0, None), h=(None, 16.0, None), color="r", marker="s"),
+        dict(label="Zhou et al. (2025)", w=(None, 26.0, None), h=(None, 16.0, None), color="r", marker="s"),
         # Zhi, 2026, Journal of Geophysical Research: Planets。中国カシュガルの空洞。入口の幅 約 1.6 m、高さ 約 2.3 m
-        dict(label="Zhi+2026", w=(None, 1.6, None), h=(None, 2.3, None), color="tab:green", marker="^"),
+        dict(label="Zhi et al. (2026)", w=(None, 1.6, None), h=(None, 2.3, None), color="tab:green", marker="^"),
     ],
     "rock": [
         # Di, 2016, Planetary and Space Science。CE-3 の 582 個。最小と最大は Table 2。
         # 平均は Table 2 の 7 地点の平均を個数で重み付けした値（論文に全体の平均は書かれていない）
-        dict(label="Di+2016", w=(0.050, 0.131, 1.533), h=(0.001, 0.034, 0.359), color="r", marker="o"),
+        dict(label="Di et al. (2016)", w=(0.050, 0.131, 1.533), h=(0.001, 0.034, 0.359), color="r", marker="o"),
         # Nagori, 2024, Planetary and Space Science。West crater 周辺。直径 6466 個、高さ 6093 個（3.1 節）
-        dict(label="Nagori+2024", w=(1.04, 1.59, 8.03), h=(0.04, 0.39, 3.74), color="g", marker="s"),
+        dict(label="Nagori et al. (2024)", w=(1.04, 1.59, 8.03), h=(0.04, 0.39, 3.74), color="g", marker="s"),
         # Thomas, 2025, 56th LPSC (#2453)。南極域 Nobile Rim 1 の、高さを測れた 91 個。高さは本文の値。
         # 直径の平均は、本文の回帰式 h = 0.46 D - 0.45 に高さの平均 1.42 m を入れて求めた値。
         # 直径の最小と最大は Fig. 2B の点から読み取った値（本文に数値はない）
-        dict(label="Thomas+2025", w=(2.62, 4.07, 7.42), h=(0.02, 1.42, 7.51), color="b", marker="^"),
+        dict(label="Thomas et al. (2025)", w=(2.62, 4.07, 7.42), h=(0.02, 1.42, 7.51), color="b", marker="^"),
     ],
 }
 # 高さ/幅の比が示されている文献：h = ratio * w の直線を、w の範囲 w_range に引く
@@ -107,10 +107,10 @@ RATIO_LINES = {
     "void": [],
     "rock": [
         # Demidov, 2014, Solar System Research。高さ/最大径の平均 0.54。対象の直径は 10 cm から 1-2 m（上限は 2 m とした）
-        dict(label="Demidov+2014", ratio=0.54, w_range=(0.10, 2.0), color="y", ls="-"),
+        dict(label="Demidov & Basilevsky (2014)", ratio=0.54, w_range=(0.10, 2.0), color="y", ls="-"),
         # Watkins, 2019, Journal of Geophysical Research: Planets。高さ/最大径 0.5（3.2 節）。
         # 範囲は、検出限界の約 2 m（Fig. 2 の説明文）から最大 22.1 m（Table 2）
-        dict(label="Watkins+2019", ratio=0.5, w_range=(2.0, 22.1), color="m", ls="-"),
+        dict(label="Watkins et al. (2019)", ratio=0.5, w_range=(2.0, 22.1), color="m", ls="-"),
 
     ],
 }
@@ -118,7 +118,7 @@ RATIO_LINES = {
 HEIGHT_LINES = {
     "void": [
         # Ding, 2021, Earth, Planets and Space。CE-3 の空洞の候補。高さ 約 3.1 m。幅は決まっていない
-        dict(label="Ding+2021", h=3.1, color="tab:purple", ls="-"),
+        dict(label="Ding et al. (2021)", h=3.1, color="tab:purple", ls="-"),
     ],
     "rock": [],
 }
