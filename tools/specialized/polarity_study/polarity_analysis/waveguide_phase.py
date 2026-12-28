@@ -258,7 +258,7 @@ def plot_top(rows, out: Path):
     for tg, col, mk in (("rock", "dimgray", "s"), ("void", "tab:blue", "o")):
         q = [r for r in rows if r["face"] == "top" and r["target"] == tg and r["group"] != "slab"]
         ax.scatter([r["width_over_fresnel_diameter"] for r in q], [r["phi_deg"] for r in q],
-                   s=22, color=col, marker=mk, alpha=0.6, label=tg.capitalize())
+                   s=22, color=col, marker=mk, alpha=0.6, label="Boulder" if tg == "rock" else tg.capitalize())
     xx = np.linspace(0.05, max(r["width_over_fresnel_diameter"] or 0 for r in rows), 300)
     ax.plot(xx, [fresnel_strip_phase(2 * x, 1.0) for x in xx], color="k", lw=2, label="2D Fresnel strip")
     ax.axhline(90, color="b", ls="--", lw=1.2)

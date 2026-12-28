@@ -314,7 +314,7 @@ def main():
         a0.grid(False)
         a0.set_title(f"z = {r['info']['depth_m']:.2f} m ({r['info']['fraction']:.0%}), t = {r['t_snap']:g} ns")
         a1.axvspan(-w / 2, w / 2, color="0.3", alpha=0.15, lw=0,
-                   label="Void" if eps_t < eps_b else tname.capitalize())
+                   label="Void" if eps_t < eps_b else ("Boulder" if tname == "rock" else tname.capitalize()))
         a1.plot(r["x"], r["amp"], color="k", lw=1.6, label="Simulation")
         if mode:
             a1.plot(xm, mode_shape(xm, w, kx, gamma), color="r", ls="--", lw=1.6, label="Guided mode")

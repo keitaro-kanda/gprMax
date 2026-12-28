@@ -70,7 +70,7 @@ FACES = ("top", "bottom")
 TYPE_COLOR = {1: "#d62728", 2: "#1f77b4", 3: "#9a9a9a"}
 TYPE_NAME = {1: "Type 1", 2: "Type 2", 3: "Type 3"}
 TYPE_TEXT_COLOR = {1: TYPE_COLOR[1], 2: TYPE_COLOR[2], 3: "0.45"}   # 文字用（Type 3 の灰色は濃くする）
-TARGET_NAME = {"rock": "Rock", "void": "Void"}
+TARGET_NAME = {"rock": "Boulder", "void": "Void"}
 DEPTH_MARKER = {1.0: "o", 2.0: "s", 4.0: "^"}
 FRESNEL_PE = [patheffects.withStroke(linewidth=3.2, foreground="w")]
 FRESNEL_TEXT_PE = [patheffects.withStroke(linewidth=3.5, foreground="w")]

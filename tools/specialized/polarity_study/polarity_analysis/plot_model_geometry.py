@@ -145,7 +145,7 @@ def material_labels(d: Optional[Dict], names: Dict[int, str]) -> Dict[str, str]:
         elif n == "regolith":
             base = "Regolith"
         elif n == "rock":
-            base = "Rock"
+            base = "Boulder"
         else:
             base = n
         out[n] = base                      # 凡例は名称だけ（比誘電率はキャプションに書く）
