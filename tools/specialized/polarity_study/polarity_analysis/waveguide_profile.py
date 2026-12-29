@@ -40,6 +40,9 @@ delta_t（計算開始から送信波形の主ピークが波源を出るまで�
                             blue-white-red、黒の細線が反射体の輪郭、黒の破線が分布をとった深さ）。
                             下段：横方向の分布（黒の実線がシミュレーション、red の破線が平板導波路の基本モード、
                             dark gray の帯が反射体）。上下の横軸は反射体の中心からの水平距離で共通
+  profile_75.png/.pdf       深さ SINGLE_FRACTION（75%）だけの図（原稿用）。左：スナップショット、右：横方向の分布。
+                            描き方は profile と同じ。スナップショットの高さはケースによらず SINGLE_H_IN で、
+                            幅は縦横の縮尺が同じになるように決める。凡例は図の右の外
   profiles.csv              深さ、アンテナからの水平距離、規格化した包絡線の最大値、モデルの値
   profile_summary.json      ケース、寸法、誘電率、周波数、深さごとの時間帯、当てはめた減衰の距離とモデルの 1/gamma
 
@@ -70,7 +73,7 @@ import matplotlib.pyplot as plt        # noqa: E402
 from scipy.optimize import brentq      # noqa: E402
 from scipy.signal import hilbert, resample   # noqa: E402
 
-VERSION = "1.1.0"
+VERSION = "1.2.1"
 # =============================================================================
 # 設定
 # =============================================================================
@@ -78,6 +81,9 @@ DEPTH_FRACTIONS = [0.25, 0.50, 0.75]   # 反射体の上面からの深さ（高
 MARGIN_M = 0.5                          # 側面の外側に見る範囲 [m]
 GATE_NS = 1.5                           # 下向きの波の到達時刻の前後に見る時間 [ns]（判定の時間窓 T_w と同じ）
 SNAP_MARGIN_Y_M = 0.3                   # スナップショットの図で、反射体の上面の上と底面の下に描く範囲 [m]
+SINGLE_FRACTION = 0.75                  # 1 つの深さだけの図に使う深さ（DEPTH_FRACTIONS の中の値）
+SINGLE_H_IN = 4.2                       # 同じ図の、スナップショットと分布のパネルの高さ [in]（全てのケースで共通）
+SINGLE_PROFILE_W_IN = 4.5               # 同じ図の、分布のパネルの幅 [in]
 PAD_NS = 4.0                            # 包絡線を求める時系列の、時間帯の前後の余白 [ns]
 UPSAMPLE = 10                           # 時系列の補間の倍率
 FREQ_HZ = 490e6                         # モデルの周波数（送信波形のスペクトルのピーク）
@@ -190,6 +196,49 @@ def fit_decay(xr, amp, w, length):
         slope = np.polyfit(d[m], np.log(amp[m]), 1)[0]
         out[side] = float(-1.0 / slope) if slope < 0 else None
     return out
+
+
+# =============================================================================
+# 図（1 つの深さだけ）
+# =============================================================================
+def plot_single(r, w, h, d_top, ext, xm, mode, label_target, out: Path):
+    """1 つの深さだけの図。左：スナップショット、右：横方向の分布。描き方は profile と同じ。
+    スナップショットは高さを SINGLE_H_IN に固定し、幅を縦横比から決める（幅の違うケースを並べても高さがそろう）"""
+    from matplotlib.patches import Rectangle
+    w_snap = SINGLE_H_IN * (ext[1] - ext[0]) / (ext[2] - ext[3])     # 縦横の縮尺を同じにする
+    left, bottom, top = 1.1, 0.9, 0.6                                # 余白 [in]
+    x_cb = left + w_snap + 0.15                                      # カラーバーの左端
+    x_prof = x_cb + 0.2 + 2.1                                        # 分布のパネルの左端
+    fw, fh = x_prof + SINGLE_PROFILE_W_IN + 0.2, bottom + SINGLE_H_IN + top
+    fig = plt.figure(figsize=(fw, fh))
+
+    def panel(x, width):
+        return fig.add_axes([x / fw, bottom / fh, width / fw, SINGLE_H_IN / fh])
+
+    a0, cax, a1 = panel(left, w_snap), panel(x_cb, 0.2), panel(x_prof, SINGLE_PROFILE_W_IN)
+    vmax = float(np.abs(r["img"]).max()) or 1.0
+    im = a0.imshow(r["img"][::-1] / vmax, extent=ext, cmap="bwr", vmin=-1, vmax=1, origin="upper",
+                   interpolation="nearest", aspect="auto")
+    a0.add_patch(Rectangle((-w / 2, d_top), w, h, fill=False, edgecolor="k", lw=1.0))
+    a0.axhline(r["info"]["depth_m"], color="k", ls="--", lw=1.4)
+    a0.grid(False)
+    a0.set_title(f"Depth {r['info']['depth_m']:.2f} m ({r['info']['fraction']:.0%}), t = {r['t_snap']:g} ns")
+    a0.set_xlabel("Distance from target centre (m)")
+    a0.set_ylabel("Depth (m)")
+    fig.colorbar(im, cax=cax, label="Normalized Ez")
+    cax.grid(False)
+    a1.axvspan(-w / 2, w / 2, color="0.3", alpha=0.15, lw=0, label=label_target)
+    a1.plot(r["x"], r["amp"], color="k", lw=1.6, label="Simulation")
+    if mode:
+        a1.plot(xm, mode_shape(xm, w, *mode), color="r", ls="--", lw=1.6, label="Fundamental mode")
+    a1.set_xlim(ext[0], ext[1])
+    a1.set_ylim(0, 1.3)
+    a1.set_xlabel("Distance from target centre (m)")
+    a1.set_ylabel("Normalized envelope")
+    a1.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=False)
+    for ext_ in FORMATS:
+        fig.savefig(out.with_suffix("." + ext_), dpi=200, bbox_inches="tight")
+    plt.close(fig)
 
 
 # =============================================================================
@@ -312,12 +361,12 @@ def main():
         a0.axhline(r["info"]["depth_m"], color="k", ls="--", lw=1.4)
         a0.set_aspect("auto")
         a0.grid(False)
-        a0.set_title(f"z = {r['info']['depth_m']:.2f} m ({r['info']['fraction']:.0%}), t = {r['t_snap']:g} ns")
+        a0.set_title(f"Depth {r['info']['depth_m']:.2f} m ({r['info']['fraction']:.0%}), t = {r['t_snap']:g} ns")
         a1.axvspan(-w / 2, w / 2, color="0.3", alpha=0.15, lw=0,
                    label="Void" if eps_t < eps_b else ("Boulder" if tname == "rock" else tname.capitalize()))
         a1.plot(r["x"], r["amp"], color="k", lw=1.6, label="Simulation")
         if mode:
-            a1.plot(xm, mode_shape(xm, w, kx, gamma), color="r", ls="--", lw=1.6, label="Guided mode")
+            a1.plot(xm, mode_shape(xm, w, kx, gamma), color="r", ls="--", lw=1.6, label="Fundamental mode")
         a1.set_ylim(0, 1.3)
         a1.set_xlabel("Distance from target centre (m)")
     axes[0, 0].set_ylabel("Depth (m)")
@@ -327,6 +376,14 @@ def main():
     for ext_ in FORMATS:
         fig.savefig((out / "profile").with_suffix("." + ext_), dpi=200, bbox_inches="tight")
     plt.close(fig)
+
+    # 1 つの深さ（SINGLE_FRACTION）だけの図
+    label_target = "Void" if eps_t < eps_b else ("Boulder" if tname == "rock" else tname.capitalize())
+    single = [r for r in results if math.isclose(r["info"]["fraction"], SINGLE_FRACTION)]
+    if single:
+        plot_single(single[0], w, h, d_top, ext, xm, mode, label_target, out / f"profile_{SINGLE_FRACTION * 100:.0f}")
+    else:
+        print(f"note: no result at {SINGLE_FRACTION:.0%} of the height; the single-depth figure is skipped")
 
     with open(out / "profiles.csv", "w", newline="", encoding="utf-8") as fh:
         wtr = csv.writer(fh)
