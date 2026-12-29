@@ -260,7 +260,7 @@ def draw(geo: Dict, d: Optional[Dict], out_base: Path, zoom: bool, annotate: boo
         x, y = to_xy(tx[0])
         ax.plot(x, y, marker="*", ms=14, color=ANTENNA_COLOR[1], mec="k", mew=0.6, ls="")
         handles.append(Line2D([], [], marker="*", ms=12, color=ANTENNA_COLOR[1], mec="k", mew=0.6,
-                              ls="", label="Tx/Rx"))
+                              ls="", label="GPR"))
     else:
         for ij in tx:
             ax.plot(*to_xy(ij), marker="*", ms=14, color=ANTENNA_COLOR[1], mec="k", mew=0.6, ls="")
