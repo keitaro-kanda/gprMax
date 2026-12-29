@@ -242,7 +242,7 @@ def plot_transmitted_spectrum(tpl: pc.Template, ref: pc.Trace, sp: Dict, out: Pa
     plt = _mpl()
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(13, 5))
     t0 = tpl.peak_time_s * 1e9
-    a1.plot(ref.t * 1e9, ref.ez, color="0.6", lw=1.2, label="Free space")
+    a1.plot(ref.t * 1e9, ref.ez, color="0.6", lw=1.2)        # 計測された送信波形（凡例に書かず、キャプションで説明する）
     k0 = int(round(tpl.peak_time_s / tpl.dt)) - tpl.peak_index
     ts = (np.arange(tpl.s.size) + k0) * tpl.dt * 1e9
     a1.plot(ts, tpl.s * abs(tpl.peak_amplitude), color="k", lw=1.8, label="s(t)")

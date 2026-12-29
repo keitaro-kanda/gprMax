@@ -282,9 +282,9 @@ def score_map(rows, target, depth, consts, out: Path, fresnel: bool, formats, rh
     handles = []
     if any(r["fixed3"] == 1.0 for r in rows):
         handles.append(Patch(color="#9a9a9a", label="Overlap (Type 3)"))
-    handles.append(Line2D([], [], color="k", marker=".", ls="", label=f"$|\\rho|$ < {rho_min:g}"))
-    fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False,
-               bbox_to_anchor=(0.47, 0.0))
+    if handles:                                  # 点（|rho| が閾値未満）の意味は凡例に書かず、キャプションで説明する
+        fig.legend(handles=handles, loc="lower center", ncol=len(handles), frameon=False,
+                   bbox_to_anchor=(0.47, 0.0))
     save(fig, out, formats)
 
 
