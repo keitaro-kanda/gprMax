@@ -87,7 +87,7 @@ import matplotlib.pyplot as plt        # noqa: E402
 from matplotlib.lines import Line2D    # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 
-VERSION = "1.5.2"
+VERSION = "1.5.3"
 # 波形の例の図は analyze_polarity.py の A-scan 図（拡大パネル）と同じ描き方
 COLOR_SUM = "k"            # 合成波形 y(t)（black）
 COLOR_FIT = "r"            # 最も合った位置に置いた送信波形 s(t - t')（red）
@@ -364,7 +364,7 @@ def draw_example(ax, syn: Synth, a, dly, rho_min, transmitted, expected, xlim):
 
 
 def example_legend(fig, ncol=6):
-    handles = [Line2D([], [], color=COLOR_SUM, lw=1.3, label="y(t)"),
+    handles = [Line2D([], [], color=COLOR_SUM, lw=1.3, label=r"s$_{\mathrm{syn}}$(t)"),   # 原稿の s_syn(t)。コードの中では y
                Line2D([], [], color=COLOR_RB, ls=LS_RB, lw=LW_PART, label="s(t)"),
                Line2D([], [], color=COLOR_RC, ls=LS_RC, lw=LW_PART, label=r"$R_{\rm C}$"),
                Line2D([], [], color=COLOR_FIT, lw=1.3, alpha=0.9, label="s(t - t')"),

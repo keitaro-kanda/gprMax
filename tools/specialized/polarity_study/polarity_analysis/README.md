@@ -142,6 +142,15 @@ analysis_settings.json の `transmitted_waveform.delta_t_s` とターミナル�
 * 下段の拡大パネル（上面、底面）の縦軸範囲は共通。黒いバーは t' を動かした範囲（τ ± 0.45 ns）、灰色の帯は時間窓（τ ± T_w）。
 * 図とターミナルでは極性を `N-P-N`、`P-N-P` と書く。csv と JSON は `NPN`、`PNP` のまま。
 
+### 図の凡例の文字（原稿との対応）
+
+x、y は原稿で座標に使うので、図の凡例では波形を次の名前で書く。コードの変数名、この README の式、csv、JSON、npz は x(t)、y(t) のまま。
+
+| コード | 図の凡例（原稿） | 図 |
+|---|---|---|
+| x(t) | s_obs(t) | A-scan 図（`analyze_polarity.py`）、当てはめの図（`echo_overlap_fit.py` の `cases/`） |
+| y(t) | s_syn(t) | 合成波形の図（`echo_overlap_test.py` の `overlap_examples`、`overlap_custom`） |
+
 ## 計算モデルの図（plot_model_geometry.py）
 
 各ケースの形状ファイル（.vti）から、媒質を固定の色で塗り分けたモデル図を描く（図 1 の素材）。

@@ -66,7 +66,7 @@ import figure_style  # noqa: E402
 figure_style.apply()
 import matplotlib.pyplot as plt        # noqa: E402
 
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 # =============================================================================
 # 設定
 # =============================================================================
@@ -153,7 +153,7 @@ def plot_case(row, x, dt, tau, t_w, tpl, resid, axes_ns, out: Path):
     a1.axvspan(-t_w * 1e9, t_w * 1e9, color=COLOR_WINDOW, lw=0, zorder=0)
     a1.plot(tn, c1 / sc, color=COLOR_RB, ls="--", lw=1.2, label=r"$R_{\rm B}$", zorder=2)
     a1.plot(tn, c2 / sc, color=COLOR_RC, ls=":", lw=1.6, label=r"$R_{\rm C}$", zorder=2)
-    a1.plot(tn, x[m] / sc, color="k", lw=1.6, label="x(t)", zorder=3)
+    a1.plot(tn, x[m] / sc, color="k", lw=1.6, label=r"s$_{\mathrm{obs}}$(t)", zorder=3)   # 原稿の s_obs(t)。コードの中では x
     a1.plot(tn, (c1 + c2) / sc, color=COLOR_FIT, lw=1.4, label="Fit", zorder=4)
     a1.text(0.02, 0.04, f"a = {row['a']:+.2f}, $\\Delta t$ = {row['dt_fit_ns']:.2f} ns\nresidual = {row['resid']:.2f}",
             transform=a1.transAxes, ha="left", va="bottom")

@@ -51,7 +51,7 @@ sys.path.insert(0, str(HERE))
 import polarity_core as pc   # noqa: E402
 from ask_input import ask_list, ask_path, ask_text, ask_yes   # noqa: E402
 
-SCRIPT_VERSION = "2.1.0"
+SCRIPT_VERSION = "2.1.1"
 
 # =============================================================================
 # [EDIT HERE] 解析の設定（原稿 2.5 節）
@@ -312,7 +312,7 @@ def plot_ascan(path: Path, d: Dict, t: np.ndarray, x: np.ndarray, tpl: pc.Templa
         mm = (t >= lo) & (t <= hi)
         a.axvspan(r.window_s[0] * 1e9, r.window_s[1] * 1e9, color="0.9", lw=0)
         a.axvspan((r.tau_s - lag_max_s) * 1e9, (r.tau_s + lag_max_s) * 1e9, ymin=0, ymax=0.04, color="k", lw=0)
-        a.plot(tn[mm], x[mm], color="k", lw=1.3, label="x(t)")
+        a.plot(tn[mm], x[mm], color="k", lw=1.3, label=r"s$_{\mathrm{obs}}$(t)")   # 原稿の s_obs(t)。コードの中では x
         a.axvline(r.tau_s * 1e9, color="0.3", ls="--", lw=1.0)
         if np.isfinite(r.rho_best):
             tp = r.tau_s + r.lag_best_s
