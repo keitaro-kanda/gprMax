@@ -237,7 +237,7 @@ python echo_overlap_test.py     # 解析フォルダを尋ねる（Enter で CAM
 | ファイル | 内容 |
 |---|---|
 | `overlap_map.png/.pdf` | 横軸 Δt、縦軸 a、色 一致度。等高線は −0.9、−0.5、0、0.5、0.9（`MAP_LEVELS`。正と 0 は実線、負は点線。太さは全て `MAP_LW`）で、線を中断して値を書く（位置は `MAP_LABEL_POS`。範囲や閾値を変えたら見直す）。一致度が隣の格子点との間で跳ぶ所（差 > `JUMP_MIN` = 0.2）は、その値が実際には現れないので線を引かない（色の境目だけになる）。a = 0 に白の点線（上が R_B と同じ極性、下が逆の極性） |
-| `overlap_examples.png/.pdf` | 合成波形の例（行 a、列 Δt）。A-scan 図の拡大パネルと同じ描き方：黒の実線が y(t)、blue の破線が第 1 項 s(t)（R_B）、green の点線が第 2 項 a·s(t − Δt)（R_C）、赤の実線が最も合った位置 t′ に置いた s(t − t′)、灰色の帯が時間窓 [−T_w, T_w]、下端の黒いバーが t′ の範囲、破線が t = 0 |
+| `overlap_examples.png/.pdf` | 合成波形の例（行 a、列 Δt）。A-scan 図の拡大パネルと同じ描き方：黒の実線が y(t)、blue の破線が第 1 項 s(t)（R_B）、green の点線が第 2 項 a·s(t − Δt)（R_C）、赤の実線が最も合った位置 t′ に置いた s(t − t′)、灰色の帯が時間窓 [−T_w, T_w]、下端の黒いバーが t′ の範囲、黒の破線が t = 0。右下に一致度（`Agreement score`）と Type を書く |
 | `overlap_results.csv` | Δt、a ごとの ρ、最も合った t′（`lag_best_ns`）、t′ = 0 での ρ（`rho_at_tau`）、一致度、極性、Type |
 | `overlap_threshold.csv` | Δt ごとに、Type 2 になる最小の \|a\|（同じ極性 / 逆の極性） |
 | `overlap_settings.json` | 設定、ncc_face との照合結果、要約 |
@@ -260,7 +260,7 @@ python echo_overlap_test.py     # 解析フォルダを尋ねる（Enter で CAM
 ```
 
 * 図と csv は出力フォルダの中のサブフォルダ `custom/`（`CUSTOM_SUBDIR`）にまとめる。既定の結果と、t′ の範囲を変えた各フォルダ（`overlap_test_lag0.20/` など）の両方に出す。
-* 縦軸の範囲は ±(1 + |a|)（最低 ±1.2）、横軸の右端はそのグループの最大の Δt に合わせる。図の高さは `CUSTOM_FIG_H`（3.4 in）。
+* 縦軸の上端は 1 + |a|（最低 1.2）、下端はその −1.5 倍（`YMIN_FACTOR`。右下の文字が波形に重ならないように下を広げる。`overlap_examples` も同じ）。横軸の右端はそのグループの最大の Δt に合わせる。図の高さは `CUSTOM_FIG_H`（3.4 in）。
 * Δt はマップの範囲（`DT_MAX_NS`）を超えてもよい（合成計算の範囲を広げる）。同じ a を 2 回書くと、後の図で上書きされる。
 * パネルを描く部分は `overlap_examples` と共通の関数（`draw_example`）にした。`overlap_examples` の図と csv は前の版と同じ。
 
