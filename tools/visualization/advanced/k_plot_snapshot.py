@@ -14,6 +14,7 @@
         右：測線上の規格化 Ez（横軸）と Y（縦軸、左と共通）。背景に測線上の媒質を左と同じ色で塗る。
             スナップショットの色の範囲は固定。右パネルの横軸の範囲 ±L は、表示している範囲の |Ez| の
             最大値に合わせて 1-2-5 の階段（1, 0.5, 0.2, 0.1, 0.05, ...）で変える。L は横軸の目盛りで読む。
+            原稿では縮小して並べるので、文字を共通ルールの PROFILE_FONT_SCALE 倍にする（図の大きさは同じ）。
 
 地形の表示
     材料を「空気 / レゴリス / 氷層 / 岩石」の 4 種類に分けて塗り、その境界だけを線で描く。
@@ -64,9 +65,10 @@ from vtkmodules.util.numpy_support import vtk_to_numpy  # noqa: E402
 #   文字の大きさ：タイトル・軸ラベル 18、目盛り・凡例・図中の文字 14
 #   グリッド線：特に意図がない限り全パネルに付ける（破線 '--'、alpha 0.3）
 #   補助目盛り（minor ticks）：全パネルで表示する
-plt.rcParams.update({'axes.titlesize': 18, 'axes.labelsize': 18, 'figure.titlesize': 18,
-                     'xtick.labelsize': 14, 'ytick.labelsize': 14, 'legend.fontsize': 14,
-                     'font.size': 14,
+LABEL_PT, TICK_PT = 18, 14
+plt.rcParams.update({'axes.titlesize': LABEL_PT, 'axes.labelsize': LABEL_PT, 'figure.titlesize': LABEL_PT,
+                     'xtick.labelsize': TICK_PT, 'ytick.labelsize': TICK_PT, 'legend.fontsize': TICK_PT,
+                     'font.size': TICK_PT,
                      'axes.grid': True, 'axes.grid.which': 'major', 'axes.axisbelow': 'line',
                      'grid.linestyle': '--', 'grid.alpha': 0.3,
                      'xtick.minor.visible': True, 'ytick.minor.visible': True})
@@ -77,6 +79,7 @@ FPS = 10
 FRAME_DPI = 300                # フレームの PNG
 VIDEO_DPI = 120                # 動画（PNG を縮めて作る）
 FIG_HEIGHT_IN = 8.0
+PROFILE_FONT_SCALE = 1.5       # プロファイルの図（原稿の図 4、6）の文字の倍率（18 → 27 pt、14 → 21 pt）
 PROFILE_SIZE = '35%'           # 右パネルの幅（スナップショットのパネルに対する割合）
 # 右パネルの横軸の範囲（±L）。L はフレームごとに次の値から選ぶ（1-2-5 の階段）
 PROFILE_LEVELS = sorted(m * 10.0 ** e for e in range(-3, 3) for m in (1, 2, 5))   # 下限 0.001（ノイズまで拡大しない）
@@ -208,10 +211,18 @@ def make_figure(cfg, with_profile):
         figsize = ((0.77 * width * 1.38 + 1.4) / 0.775 + 0.3, FIG_HEIGHT_IN)
     else:
         figsize = (width + 1.5, FIG_HEIGHT_IN)
+    scale = PROFILE_FONT_SCALE if with_profile else 1.0
+    label_pt, tick_pt = LABEL_PT * scale, TICK_PT * scale
     fig, ax = plt.subplots(figsize=figsize, dpi=VIDEO_DPI)
     ax.set_aspect('equal', 'box')
-    ax.set_xlabel('Horizontal distance from antenna (m)')     # 計算モデルの図（図 1）と同じ表記
-    ax.set_ylabel('Depth below surface (m)')
+    # 計算モデルの図（図 1）と同じ表記。プロファイルの図は文字が大きいので 2 行に分け、下の余白を広げる
+    xlabel = 'Horizontal distance from antenna (m)'
+    if with_profile:
+        xlabel = 'Horizontal distance\nfrom antenna (m)'
+        fig.subplots_adjust(bottom=0.20)
+    ax.set_xlabel(xlabel, fontsize=label_pt)
+    ax.set_ylabel('Depth below surface (m)', fontsize=label_pt)
+    ax.tick_params(labelsize=tick_pt)
 
     ax.imshow(cfg['geom_grid'], extent=cfg['gext'], origin='lower', cmap=CAT_CMAP, norm=CAT_NORM,
               interpolation='nearest', zorder=0)
@@ -224,14 +235,15 @@ def make_figure(cfg, with_profile):
     cax = divider.append_axes('right', size='3%', pad=0.1)
     cbar = plt.colorbar(ez_im, cax=cax, ticks=[-vr, 0.0, vr])
     cbar.ax.yaxis.set_major_formatter(FormatStrFormatter('%.2f'))
-    cbar.set_label('Normalized Ez')
+    cbar.set_label('Normalized Ez', fontsize=label_pt)
+    cbar.ax.tick_params(labelsize=tick_pt)
     cbar.ax.grid(False)
     parts = dict(fig=fig, ax=ax, ez_im=ez_im, line=None)
 
     if with_profile:
         x_line = cfg['sxs'][cfg['ic']]
         ax.axvline(x_line, color='k', ls=':', lw=1.5, zorder=3)          # 測線
-        pax = divider.append_axes('right', size=PROFILE_SIZE, pad=1.3, sharey=ax)
+        pax = divider.append_axes('right', size=PROFILE_SIZE, pad=1.3 * scale, sharey=ax)
         # 背景: 測線上の媒質（左と同じ色）と、その境界。横軸の範囲が変わっても全幅を塗る（axhspan）
         col = cfg['geom_grid'][:, cfg['gic']]
         gds = cfg['gds']
@@ -244,8 +256,8 @@ def make_figure(cfg, with_profile):
         pax.axvline(0.0, color='0.5', lw=0.8, zorder=1)
         line, = pax.plot(np.zeros(cfg['sds'].size), cfg['sds'], color='r', lw=1.2, zorder=3)
         pax.xaxis.set_major_formatter(FormatStrFormatter('%g'))
-        pax.set_xlabel('Normalized Ez')
-        pax.tick_params(labelleft=False)
+        pax.set_xlabel('Normalized Ez', fontsize=label_pt)
+        pax.tick_params(labelleft=False, labelsize=tick_pt)
         parts.update(line=line, pax=pax)
 
     if cfg['zoom'] is not None:                  # imshow が範囲を変えるので最後に決める
@@ -264,7 +276,7 @@ def draw_frame(parts, grid, sext, title, path, profile=None):
         parts['line'].set_xdata(col)
         parts['pax'].set_xlim(-level, level)
         parts['pax'].set_xticks([-level, 0.0, level])
-        parts['fig'].suptitle(title)
+        parts['fig'].suptitle(title, fontsize=LABEL_PT * PROFILE_FONT_SCALE)
     else:
         parts['ax'].set_title(title)
     parts['fig'].savefig(path, dpi=FRAME_DPI)
