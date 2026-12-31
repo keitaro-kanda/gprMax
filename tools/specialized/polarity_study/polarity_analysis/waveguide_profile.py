@@ -41,8 +41,9 @@ delta_t（計算開始から送信波形の主ピークが波源を出るまで�
                             下段：横方向の分布（黒の実線がシミュレーション、red の破線が平板導波路の基本モード、
                             dark gray の帯が反射体）。上下の横軸は反射体の中心からの水平距離で共通
   profile_75.png/.pdf       深さ SINGLE_FRACTION（75%）だけの図（原稿用）。左：スナップショット、右：横方向の分布。
-                            描き方は profile と同じ。スナップショットの高さはケースによらず SINGLE_H_IN で、
-                            幅は縦横の縮尺が同じになるように決める。凡例は図の右の外
+                            描き方は profile と同じ。図全体の大きさ（SINGLE_FIG_IN）と、分布のパネル・カラーバーの
+                            位置と大きさは全てのケースで同じ。スナップショットの高さは SINGLE_H_IN で、幅は縦横の
+                            縮尺が同じになるように決め（最大 SINGLE_SNAP_W_MAX_IN）、余りは左の余白にする。凡例は右の外
   profiles.csv              深さ、アンテナからの水平距離、規格化した包絡線の最大値、モデルの値
   profile_summary.json      ケース、寸法、誘電率、周波数、深さごとの時間帯、当てはめた減衰の距離とモデルの 1/gamma
 
@@ -73,7 +74,7 @@ import matplotlib.pyplot as plt        # noqa: E402
 from scipy.optimize import brentq      # noqa: E402
 from scipy.signal import hilbert, resample   # noqa: E402
 
-VERSION = "1.2.1"
+VERSION = "1.3.1"
 # =============================================================================
 # 設定
 # =============================================================================
@@ -84,6 +85,8 @@ SNAP_MARGIN_Y_M = 0.3                   # スナップショットの図で、�
 SINGLE_FRACTION = 0.75                  # 1 つの深さだけの図に使う深さ（DEPTH_FRACTIONS の中の値）
 SINGLE_H_IN = 4.2                       # 同じ図の、スナップショットと分布のパネルの高さ [in]（全てのケースで共通）
 SINGLE_PROFILE_W_IN = 4.5               # 同じ図の、分布のパネルの幅 [in]
+SINGLE_SNAP_W_MAX_IN = 7.8              # 同じ図の、スナップショットの幅の最大 [in]（幅 2.4 m・高さ 1.25 m で 7.7 in）
+SINGLE_FIG_IN = (18.9, 5.7)             # 同じ図の、全体の大きさ（幅、高さ）[in]（全てのケースで共通）
 PAD_NS = 4.0                            # 包絡線を求める時系列の、時間帯の前後の余白 [ns]
 UPSAMPLE = 10                           # 時系列の補間の倍率
 FREQ_HZ = 490e6                         # モデルの周波数（送信波形のスペクトルのピーク）
@@ -203,19 +206,24 @@ def fit_decay(xr, amp, w, length):
 # =============================================================================
 def plot_single(r, w, h, d_top, ext, xm, mode, label_target, out: Path):
     """1 つの深さだけの図。左：スナップショット、右：横方向の分布。描き方は profile と同じ。
-    スナップショットは高さを SINGLE_H_IN に固定し、幅を縦横比から決める（幅の違うケースを並べても高さがそろう）"""
+    図全体の大きさ（SINGLE_FIG_IN）と、分布のパネル・カラーバーの位置と大きさは全てのケースで同じにする。
+    スナップショットは高さを SINGLE_H_IN に固定し、幅を縦横比から決めて、カラーバーの左に寄せる（余りは左の余白）"""
     from matplotlib.patches import Rectangle
-    w_snap = SINGLE_H_IN * (ext[1] - ext[0]) / (ext[2] - ext[3])     # 縦横の縮尺を同じにする
-    left, bottom, top = 1.1, 0.9, 0.6                                # 余白 [in]
-    x_cb = left + w_snap + 0.15                                      # カラーバーの左端
+    fw, fh = SINGLE_FIG_IN
+    left, bottom = 1.1, 0.9                                          # 余白 [in]
+    x_cb = left + SINGLE_SNAP_W_MAX_IN + 0.15                        # カラーバーの左端
     x_prof = x_cb + 0.2 + 2.1                                        # 分布のパネルの左端
-    fw, fh = x_prof + SINGLE_PROFILE_W_IN + 0.2, bottom + SINGLE_H_IN + top
+    w_snap = SINGLE_H_IN * (ext[1] - ext[0]) / (ext[2] - ext[3])     # 縦横の縮尺を同じにする
+    if w_snap > SINGLE_SNAP_W_MAX_IN:
+        print(f"note: the snapshot needs {w_snap:.1f} in, wider than SINGLE_SNAP_W_MAX_IN = {SINGLE_SNAP_W_MAX_IN:g} in; "
+              f"it is compressed horizontally")
+        w_snap = SINGLE_SNAP_W_MAX_IN
     fig = plt.figure(figsize=(fw, fh))
 
     def panel(x, width):
         return fig.add_axes([x / fw, bottom / fh, width / fw, SINGLE_H_IN / fh])
 
-    a0, cax, a1 = panel(left, w_snap), panel(x_cb, 0.2), panel(x_prof, SINGLE_PROFILE_W_IN)
+    a0, cax, a1 = panel(x_cb - 0.15 - w_snap, w_snap), panel(x_cb, 0.2), panel(x_prof, SINGLE_PROFILE_W_IN)
     vmax = float(np.abs(r["img"]).max()) or 1.0
     im = a0.imshow(r["img"][::-1] / vmax, extent=ext, cmap="bwr", vmin=-1, vmax=1, origin="upper",
                    interpolation="nearest", aspect="auto")
@@ -223,7 +231,7 @@ def plot_single(r, w, h, d_top, ext, xm, mode, label_target, out: Path):
     a0.axhline(r["info"]["depth_m"], color="k", ls="--", lw=1.4)
     a0.grid(False)
     a0.set_title(f"Depth {r['info']['depth_m']:.2f} m ({r['info']['fraction']:.0%}), t = {r['t_snap']:g} ns")
-    a0.set_xlabel("Distance from target centre (m)")
+    a0.set_xlabel("Distance from target center (m)")
     a0.set_ylabel("Depth (m)")
     fig.colorbar(im, cax=cax, label="Normalized Ez")
     cax.grid(False)
@@ -233,11 +241,11 @@ def plot_single(r, w, h, d_top, ext, xm, mode, label_target, out: Path):
         a1.plot(xm, mode_shape(xm, w, *mode), color="r", ls="--", lw=1.6, label="Fundamental mode")
     a1.set_xlim(ext[0], ext[1])
     a1.set_ylim(0, 1.3)
-    a1.set_xlabel("Distance from target centre (m)")
+    a1.set_xlabel("Distance from target center (m)")
     a1.set_ylabel("Normalized envelope")
     a1.legend(loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=False)
     for ext_ in FORMATS:
-        fig.savefig(out.with_suffix("." + ext_), dpi=200, bbox_inches="tight")
+        fig.savefig(out.with_suffix("." + ext_), dpi=200)            # 大きさを保つため、余白を切り詰めない
     plt.close(fig)
 
 
@@ -368,7 +376,7 @@ def main():
         if mode:
             a1.plot(xm, mode_shape(xm, w, kx, gamma), color="r", ls="--", lw=1.6, label="Fundamental mode")
         a1.set_ylim(0, 1.3)
-        a1.set_xlabel("Distance from target centre (m)")
+        a1.set_xlabel("Distance from target center (m)")
     axes[0, 0].set_ylabel("Depth (m)")
     axes[1, 0].set_ylabel("Normalized envelope")
     axes[1, 0].legend(loc="upper right", frameon=False)
