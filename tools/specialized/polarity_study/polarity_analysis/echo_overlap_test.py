@@ -35,6 +35,8 @@ T_w、LAG_MAX、RHO_MIN は analysis_settings.json の値を使う。
                               等高線は MAP_LEVELS（正と 0 は実線、負は点線。太さは全て同じ）で、
                               値を線の上に書く。一致度が隣の格子点との間で跳ぶ所（JUMP_MIN）には線を引かない
                               a = 0 に白の点線（上が R_B と同じ極性、下が逆の極性）
+  overlap_map_marked.png/.pdf 同じマップに、波形の例の位置（MAP_MARKS の a と dt）を、記号入りの白い丸で示したもの。
+                              既定の結果だけに作る（t' の範囲を変えた結果には作らない）
   overlap_examples.png/.pdf   合成波形の例。行が a、列が dt。A-scan 図の拡大パネルと同じ描き方で、
                               黒の実線が y(t)、blue の破線が第 1 項 s(t)（R_B）、green の点線が第 2 項（R_C）、
                               赤の実線が最も合った位置 t' に置いた s(t - t')、
@@ -87,7 +89,7 @@ import matplotlib.pyplot as plt        # noqa: E402
 from matplotlib.lines import Line2D    # noqa: E402
 from matplotlib.patches import Patch   # noqa: E402
 
-VERSION = "1.5.4"
+VERSION = "1.6.0"
 # 波形の例の図は analyze_polarity.py の A-scan 図（拡大パネル）と同じ描き方
 COLOR_SUM = "k"            # 合成波形 y(t)（black）
 COLOR_FIT = "r"            # 最も合った位置に置いた送信波形 s(t - t')（red）
@@ -109,6 +111,11 @@ JUMP_MIN = 0.2
 # 範囲や閾値を変えたときは位置を見直す
 MAP_LABEL_POS = {0.9: [(1.45, 0.55), (1.0, -0.88)], 0.5: [(1.15, 1.25), [1.75, -2.70]], -0.5: [(1.15, 2.20)],
                  -0.9: [(0.2, -1.1)]}
+# 印ありのマップ（overlap_map_marked）に示す波形の例: (記号, a, dt [ns])。記号は原稿の図のパネル番号
+MAP_MARKS = [("b", -1.5, 0.2), ("c", -1.5, 0.4), ("d", -1.5, 0.6),
+             ("e", 2.0, 0.6), ("f", 2.0, 1.2), ("g", 2.0, 1.8)]
+MARK_SIZE = 19                     # 印（白い丸）の直径 [pt]
+MAP_LABEL_POS_MARKED = {**MAP_LABEL_POS, -0.5: [(1.25, 2.75)]}   # f の印と重ならないように -0.5 の値だけ動かす
 # 既定の結果に加えて自動で作る、t' を動かす範囲 [ns]（時間窓 T_w と閾値は変えない）。
 # 送信波形の自己相関が最初に 0 になる時間（ncc_v02 で 0.47 ns）より広い値では、ずれた位置の山で
 # 逆符号に合う判定が起きうる。空のリストにすると既定の結果だけを作る
@@ -289,7 +296,7 @@ def edges(v: np.ndarray) -> np.ndarray:
     return np.concatenate([[v[0] - d[0] / 2], v[:-1] + d / 2, [v[-1] + d[-1] / 2]])
 
 
-def plot_map(delays_ns, amps, score, rho_min, out: Path, formats, label_pos=None):
+def plot_map(delays_ns, amps, score, rho_min, out: Path, formats, label_pos=None, marks=None):
     fig, ax = plt.subplots(figsize=(8.5, 6.5))
     cmap = plt.get_cmap("RdBu_r").copy()
     cmap.set_bad("0.6")
@@ -312,6 +319,9 @@ def plot_map(delays_ns, amps, score, rho_min, out: Path, formats, label_pos=None
             ax.clabel(cs, inline=True, inline_spacing=8, fmt={lev: text}, manual=pos)
     # a = 0（上が R_B と同じ極性、下が逆の極性）に白の点線
     ax.axhline(0.0, color="w", lw=MAP_LW, ls="dotted")
+    for name, a, dly in (marks or []):                     # 波形の例の位置（記号入りの白い丸）
+        ax.plot(dly, a, marker="o", ms=MARK_SIZE, color="w", mec="k", mew=1.0, ls="none", zorder=4)
+        ax.text(dly, a, name, ha="center", va="center_baseline", zorder=5)
     ax.set_xlabel(r"Delay of $R_{\rm C}'$, $\Delta t$ (ns)")
     ax.set_ylabel(r"Amplitude ratio $a$")
     cb = fig.colorbar(pm, ax=ax, ticks=[-1, -rho_min, 0, rho_min, 1])
@@ -547,6 +557,9 @@ def run_one(args, adir: Path, out: Path, tpl, t_w_s, lag_max_s, rho_min, setting
     # 等高線の値の位置（MAP_LABEL_POS）は既定の設定に合わせてあるので、t' の範囲を変えたときは自動で置く
     plot_map(delays_ns, amps, score, rho_min, out / "overlap_map", args.formats,
              label_pos={} if lag_override else None)
+    if not lag_override:                  # 波形の例の位置に印を付けたマップ（既定の結果だけ）
+        plot_map(delays_ns, amps, score, rho_min, out / "overlap_map_marked", args.formats,
+                 label_pos=MAP_LABEL_POS_MARKED, marks=MAP_MARKS)
     plot_examples(syn, args.example_dt, args.example_a, rho_min, transmitted, expected,
                   out / "overlap_examples", args.formats)
     if custom:

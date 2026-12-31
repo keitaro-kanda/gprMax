@@ -14,7 +14,8 @@ analyze_polarity.py が書いた polarity_results.csv だけを読み、まと�
   フレネル帯の線を描くか  w = r_F, 2 r_F, 4 r_F の線
 出力形式は FORMATS で決める。
 
-図にはグリッド線を描く。補助目盛りは、Type と一致度のマップでは描かない（目盛りを計算の設定値に置いているため）。
+図にはグリッド線を描く。ただし Type と一致度のマップでは、マス同士の白い境界線があるのでグリッド線を描かない。
+補助目盛りも、Type と一致度のマップでは描かない（目盛りを計算の設定値に置いているため）。
 補助図 (b) では縦軸（高さと深さの組）の補助目盛りを描かない。
 
 出力（<解析フォルダ>/maps_rho0.50/ のように閾値ごとのフォルダ）
@@ -133,6 +134,7 @@ def set_value_ticks(ax, ws, hs) -> None:
     ax.set_yticks(hs)
     ax.set_yticklabels([fmt_size(v) for v in hs])
     ax.minorticks_off()
+    ax.grid(False)                               # マス同士の白い境界線があるので、グリッド線は描かない
 
 
 def panel_height(hs) -> float:
